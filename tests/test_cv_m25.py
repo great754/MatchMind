@@ -15,7 +15,7 @@ class DatasetTests(unittest.TestCase):
   (self.root/'pilot_20.json').write_text(json.dumps({'schema_version':'cv-m25-pilot-v1','frames':[self.row]}));app=FastAPI();app.include_router(create_router(lambda:None,self.root));self.client=TestClient(app)
  def body(self):return {'task_id':'fixture','reviewer_id':'test-human','state':'visible','bbox':[10,20,3,4],'reviewed_from_source':True,'accepted_proposal':None,'rejected_proposals':[],'reviewed_proposals':[]}
  def test_read_does_not_approve(self):
-  self.assertEqual(self.client.get('/cv/m25/batch').status_code,200);self.assertFalse((self.root/'human_revisions.json').exists())
+  self.assertEqual(self.client.get('/cv/m25/batch').status_code,200);self.assertTrue(self.client.get('/cv/m25/batches').json()['batches'][0]['ready']);self.assertFalse((self.root/'human_revisions.json').exists())
  def test_revisions_are_append_only(self):
   body=self.body();self.assertEqual(self.client.post('/cv/m25/frames/fixture/labels',json=body).status_code,200);body['bbox']=[20,30,4,5];self.client.post('/cv/m25/frames/fixture/labels',json=body)
   rows=json.loads((self.root/'human_revisions.json').read_text());self.assertEqual(len(rows),2);self.assertEqual(rows[0]['bbox'],[10,20,3,4]);self.assertEqual(rows[1]['revision'],2)
@@ -44,5 +44,8 @@ class DatasetTests(unittest.TestCase):
   self.assertFalse((self.root/'human_revisions.json').exists())
  def test_missing_pilot_optional(self):
   (self.root/'pilot_20.json').unlink();self.assertEqual(self.client.get('/cv/m25/batch').status_code,503)
+ def test_incomplete_required_proposal_set_cannot_create_label(self):
+  path=self.root/'pilot_20.json';value=json.loads(path.read_text());value['summary']={'review_ready':False};path.write_text(json.dumps(value))
+  self.assertEqual(self.client.post('/cv/m25/frames/fixture/labels',json=self.body()).status_code,503)
 
 if __name__=='__main__':unittest.main()

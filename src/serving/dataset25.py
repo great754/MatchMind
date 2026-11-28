@@ -19,11 +19,20 @@ class ShotReview(BaseModel):
 
 def create_router(authorize,root='outputs/m25/dataset_v1'):
     root=Path(root);lock=threading.RLock();router=APIRouter(prefix='/cv/m25',dependencies=[Depends(authorize)])
-    def batch():
+    # Keep independently reviewed collections physically and logically separate.
+    # A custom root is used by tests and intentionally exposes only its pilot.
+    collections={'pilot':(root,'pilot_20.json','Initial Gemini Flash-Lite pilot')}
+    if root == Path('outputs/m25/dataset_v1'):
+        collections['pro']=(root.parent/'dataset_v2','pro_20.json','Gemini 3.1 Pro + M22 review batch')
+    def selected(dataset):
+        if dataset not in collections:raise HTTPException(404,'Unknown M25 dataset')
+        return collections[dataset]
+    def batch(dataset='pilot'):
         try:
-            value=json.loads((root/'pilot_20.json').read_text())
-            if value['schema_version']!='cv-m25-pilot-v1' or len(value['frames'])>20:raise ValueError()
-            shot_file=root/'shot_revisions.json'
+            dataset_root,manifest,_=selected(dataset)
+            value=json.loads((dataset_root/manifest).read_text())
+            if value['schema_version'] not in {'cv-m25-pilot-v1','cv-m25-pro-v1'} or not value['frames'] or len(value['frames'])>20:raise ValueError()
+            shot_file=dataset_root/'shot_revisions.json'
             if shot_file.exists():
                 latest={r['frame_id']:r for r in json.loads(shot_file.read_text())}
                 for row in value['frames']:
@@ -35,31 +44,41 @@ def create_router(authorize,root='outputs/m25/dataset_v1'):
         with temp.open('w') as stream:
             json.dump(value,stream,indent=2,allow_nan=False);stream.flush();os.fsync(stream.fileno())
         temp.chmod(0o600);os.replace(temp,path)
-    def labels():
-        p=root/'human_revisions.json';return json.loads(p.read_text()) if p.exists() else []
-    def find(fid):
-        value=batch();row=next((r for r in value['frames'] if r['frame_id']==fid),None)
+    def labels(dataset):
+        dataset_root,_,_=selected(dataset);p=dataset_root/'human_revisions.json';return json.loads(p.read_text()) if p.exists() else []
+    def find(fid,dataset):
+        dataset_root,_,_=selected(dataset);value=batch(dataset);row=next((r for r in value['frames'] if r['frame_id']==fid),None)
         if row is None:raise HTTPException(404,'Unknown dataset frame')
         image=Path(row['image'])
-        if not image.resolve().is_relative_to(root.resolve()) or digest(image)!=row['image_sha256']:raise HTTPException(503,'Dataset source image changed')
-        return value,row
+        if not image.resolve().is_relative_to(dataset_root.resolve()) or digest(image)!=row['image_sha256']:raise HTTPException(503,'Dataset source image changed')
+        return dataset_root,value,row
+    @router.get('/batches')
+    def batches():
+        result=[]
+        for dataset,(dataset_root,manifest,label) in collections.items():
+            try:
+                value=batch(dataset);result.append({'id':dataset,'label':label,'ready':True,'frames':len(value['frames']),'summary':value.get('summary',{})})
+            except HTTPException:
+                result.append({'id':dataset,'label':label,'ready':False,'frames':0})
+        return {'batches':result}
     @router.get('/batch')
-    def public():
-        value=batch();value['revisions']=labels();value['dataset_fingerprint']=digest(root/'pilot_20.json');return value
+    def public(dataset:str='pilot'):
+        dataset_root,manifest,_=selected(dataset);value=batch(dataset);value['revisions']=labels(dataset);value['dataset_fingerprint']=digest(dataset_root/manifest);value['dataset']=dataset;return value
     @router.get('/frames/{fid}/frame.jpg')
-    def image(fid:str):
-        _,row=find(fid);return FileResponse(row['image'],media_type='image/png')
+    def image(fid:str,dataset:str='pilot'):
+        _,_,row=find(fid,dataset);return FileResponse(row['image'],media_type='image/png')
     @router.post('/frames/{fid}/shot')
-    def shot(fid:str,body:ShotReview):
-        _,row=find(fid)
+    def shot(fid:str,body:ShotReview,dataset:str='pilot'):
+        dataset_root,_,row=find(fid,dataset)
         with lock:
-            path=root/'shot_revisions.json';history=json.loads(path.read_text()) if path.exists() else []
+            path=dataset_root/'shot_revisions.json';history=json.loads(path.read_text()) if path.exists() else []
             history.append({'frame_id':fid,'image_sha256':row['image_sha256'],'saved_at_utc':datetime.now(timezone.utc).isoformat(),'revision':len(history)+1,**body.model_dump()});durable(path,history)
         return {'saved':True,'shot_type':body.shot_type}
 
     @router.post('/frames/{fid}/labels')
-    def save(fid:str,body:DevelopmentLabel):
-        value,row=find(fid)
+    def save(fid:str,body:DevelopmentLabel,dataset:str='pilot'):
+        dataset_root,value,row=find(fid,dataset)
+        if value.get('summary',{}).get('review_ready') is False:raise HTTPException(503,'This batch is waiting for its required M22 proposal run')
         if row.get('shot_type','broadcast_gameplay')!='broadcast_gameplay':raise HTTPException(422,'Only eligible broadcast gameplay frames may receive dataset labels')
         if body.task_id!=fid:raise HTTPException(422,'Frame identity mismatch')
         if body.bbox:
@@ -70,7 +89,7 @@ def create_router(authorize,root='outputs/m25/dataset_v1'):
         if not set(body.rejected_proposals)<=set(proposals) or body.accepted_proposal in body.rejected_proposals:raise HTTPException(422,'Invalid proposal rejection')
         if body.accepted_proposal and (body.accepted_proposal not in proposals or list(body.bbox or [])!=proposals[body.accepted_proposal]['bbox']):raise HTTPException(422,'Accepted proposal does not match source box')
         with lock:
-            revisions=labels();revision={'revision':len(revisions)+1,'saved_at_utc':datetime.now(timezone.utc).isoformat(),'image_sha256':row['image_sha256'],'source_frame_id':fid,'original_reference':row['existing_reference'],'batch_sha256':digest(root/'pilot_20.json'),**body.model_dump(mode='json')};revisions.append(revision)
-            durable(root/'human_revisions.json',revisions)
+            revisions=labels(dataset);_,manifest,_=selected(dataset);revision={'revision':len(revisions)+1,'saved_at_utc':datetime.now(timezone.utc).isoformat(),'image_sha256':row['image_sha256'],'source_frame_id':fid,'original_reference':row.get('existing_reference'),'batch_sha256':digest(dataset_root/manifest),**body.model_dump(mode='json')};revisions.append(revision)
+            durable(dataset_root/'human_revisions.json',revisions)
         return {'saved':True,'task_id':fid,'revision':revision['revision']}
     return router

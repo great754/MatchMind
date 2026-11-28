@@ -1,8 +1,16 @@
 # M25 — dataset pilot, including the long Azure broadcast
 
-Status: **The 20-image M25 pilot is ready for human review, including real Gemini proposals. No training or M26 work.**
+Status: **The original 20-image pilot remains ready for human review. A separate second 20-image Azure-broadcast batch is also ready with M22 and Gemini 3.1 Pro proposals. No training or M26 work.**
 
-[Open the review workspace](http://127.0.0.1:5173/?review=m25). It reuses the existing M22/Giroud annotation editor, including accept/reject, native-coordinate drawing, visibility/uncertainty, automatic save/next and back/correction. The page opens at the first unreviewed frame and displays all available CV/Gemini proposals separately.
+[Open the new Pro review batch](http://127.0.0.1:5173/?review=m25&dataset=pro) or [the original pilot](http://127.0.0.1:5173/?review=m25&dataset=pilot). The batch selector preserves both collections. It reuses the existing M22/Giroud annotation editor, including accept/reject, native-coordinate drawing, visibility/uncertainty, automatic save/next and back/correction. The server continues to block label saves if a future batch is missing one of its required proposal sources.
+
+## Separate M22 + Gemini Pro collection — 2026-11-28
+
+The follow-on collection uses 20 fresh frames from the same pinned 51:39.08 Tottenham–Arsenal Azure broadcast, selected after direct inspection of 32 evenly distributed source candidates. Crowd, bench, treatment, close-up and manager shots were excluded; the retained frames cover normal wide gameplay, set pieces and goal-area broadcast angles. Its candidate/source cache is separate from the pilot, carries no reused human labels and has no M16, M21 or M23 proposal.
+
+Gemini **`gemini-3.1-pro-preview`** processed all 20 selected full-resolution private stills. It produced 18 schema-valid boxes and two valid no-box/uncertain responses. Recorded usage estimates $0.092312 at the documented standard rates, below the $1 batch cap. This is a cost estimate, not an invoice, and it is not an accuracy measurement. Its raw replies remain private. The model is available to this project through the API metadata endpoint and was selected over Flash-Lite for stronger multimodal reasoning; it does not make model output ground truth.
+
+The required M22 temporal pass completed on all 20 frames using the existing cached project runtime (PyTorch 2.15.0), so no package installation or deletion was needed despite this shell's lightweight environment lacking PyTorch and the disk reporting only 231 MiB free. It produced 60 retained native boxes (up to three per frame); together with the 18 Gemini boxes, the collection has 78 review proposals from exactly the two permitted sources. No alternate detector was introduced. The server-side collection lock remains as a guard for future incomplete batches.
 
 ## Sources and selected images
 

@@ -1,5 +1,9 @@
 # TactiqAI Current Pipeline Status
 
+## M25 — separate Gemini Pro + M22 review batch ready — 2026-11-28
+
+A second, isolated 20-image long-broadcast collection is prepared after inspection of 32 Azure source candidates. It uses **only** M22 temporal proposals and Gemini 3.1 Pro proposals—no M16/M21/M23 boxes and no reused human labels. Gemini Pro completed all 20 frames: 18 valid proposed boxes, two valid no-box/uncertain results; recorded estimated standard usage is **$0.092312** under the $1 cap. The existing cached project runtime supplied PyTorch 2.15.0, so M22 completed all 20 frames without an install or a deletion. The batch now contains 60 M22 boxes plus 18 Gemini Pro boxes across the 20 images and is open for review at [the Pro batch](http://127.0.0.1:5173/?review=m25&dataset=pro). No training ran. [M25 report and exact limits](cv_dataset_preparation_m25.md).
+
 ## M25 — 20-image pilot ready for human review — 2026-11-23
 
 [Open M25 dataset review](http://127.0.0.1:5173/?review=m25). **Eight exact previously verified short-clip labels plus 12 frames from the long Tottenham–Arsenal Azure broadcast** are prepared. The long source is **51:39.08, 1280×720, 50 FPS**; its selected images span 120–2,979.08 s. Thirty-eight source-only candidates were inspected; zero near-duplicate flags. Only the 20 pilot images entered annotation. No persistent original MP4, training or M26 work.
