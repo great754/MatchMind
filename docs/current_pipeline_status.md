@@ -1,6 +1,6 @@
 # TactiqAI Current Pipeline Status
 
-## M26 — temporal soccer ball-detection infrastructure; cross-match experiment blocked — 2026-11-28
+## M26 — six CV recordings run; cross-match experiment blocked — 2026-11-29
 
 M26 completed a read-only CourtVision source/license audit (MIT, commit `581f67e82c9e271751baffb62046cee4e1e94902`) and implemented a **separate, isolated** soccer research package: past-only FPS-aware RGB/motion inputs, heatmap/sub-cell-offset/size model definition, human-label masking, camera-motion-aware candidate linking, conservative Kalman tracking, provenance-preserving interpolation, evaluation metrics and qualitative-panel tooling. It uses no CourtVision code, weights, data, basketball/rim logic, gravity model or 3D reconstruction. It has no serving or canonical-analytics integration.
 

@@ -1,6 +1,6 @@
 # M26 — CourtVision temporal ball-detection adaptation
 
-Date: 2026-11-28. Status: **research infrastructure implemented; real cross-match experiment blocked by labelled-data coverage.** This milestone does not change serving, canonical analytics, possession, passes, GSR alignment, Azure artifacts, or the promoted detector.
+Status updated: 2026-11-29. Status: **six Azure CV recording units verified and run end-to-end; M26 remains untrained, and real cross-match evaluation is blocked by labelled-data coverage.** This milestone does not change serving, canonical analytics, possession, passes, GSR alignment, Azure artifacts, or the promoted detector.
 
 ## CourtVision audit and boundary
 
