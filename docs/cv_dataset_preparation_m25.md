@@ -1,6 +1,6 @@
 # M25 — dataset pilot, including the long Azure broadcast
 
-Status: **The original 20-image pilot remains ready for human review. A separate second 20-image Azure-broadcast batch is also ready with M22 and Gemini 3.1 Pro proposals. No training or M26 work.**
+Status: **The original 20-image pilot remains reviewable. A separate second 20-image Azure-broadcast batch is ready with M22 and Gemini 3.1 Pro proposals, and has produced one local, development-only M22-style training candidate. No production promotion or M26 work.**
 
 [Open the new Pro review batch](http://127.0.0.1:5173/?review=m25&dataset=pro) or [the original pilot](http://127.0.0.1:5173/?review=m25&dataset=pilot). The batch selector preserves both collections. It reuses the existing M22/Giroud annotation editor, including accept/reject, native-coordinate drawing, visibility/uncertainty, automatic save/next and back/correction. The server continues to block label saves if a future batch is missing one of its required proposal sources.
 
@@ -11,6 +11,14 @@ The follow-on collection uses 20 fresh frames from the same pinned 51:39.08 Tott
 Gemini **`gemini-3.1-pro-preview`** processed all 20 selected full-resolution private stills. It produced 18 schema-valid boxes and two valid no-box/uncertain responses. Recorded usage estimates $0.092312 at the documented standard rates, below the $1 batch cap. This is a cost estimate, not an invoice, and it is not an accuracy measurement. Its raw replies remain private. The model is available to this project through the API metadata endpoint and was selected over Flash-Lite for stronger multimodal reasoning; it does not make model output ground truth.
 
 The required M22 temporal pass completed on all 20 frames using the existing cached project runtime (PyTorch 2.15.0), so no package installation or deletion was needed despite this shell's lightweight environment lacking PyTorch and the disk reporting only 231 MiB free. It produced 60 retained native boxes (up to three per frame); together with the 18 Gemini boxes, the collection has 78 review proposals from exactly the two permitted sources. No alternate detector was introduced. The server-side collection lock remains as a guard for future incomplete batches.
+
+## Human-only M25 development training — 2026-11-28
+
+The completed review histories resolve to **32 distinct human decisions**: 27 visible balls, four human-confirmed non-visible frames, and one uncertain frame. Only those completed human decisions entered the training manifest. M22/Gemini boxes never became training targets; the protected Giroud clip and all unreviewed images remained excluded. Source pixels and both preceding temporal context images were hash-checked before training.
+
+The bounded run used 26 rows for fitting and six time-separated reviewed frames as a same-match holdout. It ran eight epochs on the existing PyTorch 2.15.0 cached runtime and kept the epoch-6 checkpoint (`d29a3841bce952136a2d2e119bddcfd5d561c73d06c84f7ea68df1e3920a59b5`). On that six-frame development holdout, the candidate produced **4 TP / 1 FP / 2 FN**: precision 0.800, recall 0.667, F1 0.727. The frozen M22 checkpoint measured on the identical holdout produced **3 TP / 2 FP / 3 FN**, F1 0.545. The candidate's 95% Wilson precision interval is 0.376–0.964; the sample is very small.
+
+Every training and holdout image is from the same Tottenham–Arsenal match. Time separation prevents adjacent-frame overlap but does **not** establish independent generalization. The new checkpoint is ignored local experimental output only: it is not configured for serving, production analysis, tracking, pass inference, or any claim of cross-match improvement. A grouped independent match-level evaluation is required before reconsidering promotion.
 
 ## Sources and selected images
 
@@ -82,4 +90,4 @@ scripts/start_backend_m23.sh
 npm --prefix frontend run dev
 ```
 
-The populated source/image roots are versioned evidence. Do not overwrite them to expand the experiment. `python -m scripts.resume_cv_m25_gemini --max-cost-usd 1` is the explicit Gemini-only phase; it now reuses the completed response caches and makes no new calls. The combined-proposal view is verified. **Stop here for the user to inspect/correct the 20 images.** After review, evaluate annotation quality and original-match overlap before deciding on expansion. **No training, extra Gemini batch or M26.**
+The populated source/image roots are versioned evidence. Do not overwrite them to expand the experiment. `python -m scripts.resume_cv_m25_gemini --max-cost-usd 1` is the explicit Gemini-only phase; it now reuses the completed response caches and makes no new calls. The combined-proposal view is verified. The one completed M25 training experiment is reproducible with `python -m scripts.train_cv_m25 --epochs 8`; it refuses a pre-existing output root and does not deploy its checkpoint. Before any further training or M26 work, expand human review to independently grouped matches and pre-register a holdout.
