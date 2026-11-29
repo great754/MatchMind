@@ -20,6 +20,16 @@ The bounded run used 26 rows for fitting and six time-separated reviewed frames 
 
 Every training and holdout image is from the same Tottenham–Arsenal match. Time separation prevents adjacent-frame overlap but does **not** establish independent generalization. The new checkpoint is ignored local experimental output only: it is not configured for serving, production analysis, tracking, pass inference, or any claim of cross-match improvement. A grouped independent match-level evaluation is required before reconsidering promotion.
 
+## Next required project step — independent cross-match evaluation
+
+Do **not** train this same Tottenham–Arsenal source again and do not promote the local candidate. The next work is dataset expansion with known original-match identities:
+
+1. Add reviewed broadcast-gameplay frames from at least **two different matches** that are not Tottenham–Arsenal and not each other. Include both visible-ball and human-confirmed non-visible frames; do not use model proposals as labels.
+2. Record each source's original-match identity and assign entire matches—not neighbouring frames—to fitting, development validation, and a sealed final holdout **before** fitting the next candidate. Keep Giroud protected.
+3. Train only after that split audit, then compare the frozen M22 baseline and the new candidate on the untouched match-level holdout using the same full-frame/current-frame verification path.
+
+The decision after that evaluation is simple: retain the existing serving model unless the candidate improves on the untouched holdout without increasing reviewed false positives. Only then consider a separately approved serving-integration experiment.
+
 ## Sources and selected images
 
 No original source videos were restored persistently. `data/raw` is empty. The four archived short sources and the existing long Azure broadcast were accessed with pinned ETag-conditioned ranges. The selected collection is recorded in `configs/training/cv_m25_sources.json`; adding an Azure source there does not require changing source-discovery code. Other canonical SoccerTrack recordings are unchanged and were not processed by this pilot.
@@ -75,7 +85,7 @@ All split assignments remain **unassigned**, except Giroud's protected evaluatio
 - **1,175 backend tests run / 1,174 passed / one skip**, including ten new M25 coordinate, bounds, integrity, optional-route and append-only revision tests. The final fsync change also passed all ten focused tests.
 - **189 frontend tests passed**; TypeScript and production build passed. Existing bundle-size advisory remains.
 - Actual M25 Chrome check **passed (7.1 s)**: real pilot, long-video source selection, image display, Gemini overlay toggles, reversible shot exclusion, explicit-action auto-save and back navigation. Saves were intercepted; **no real human label was created**. Initial browser checks used an ambiguous native select label; explicit accessible labels fixed the locator.
-- Rerunning the annotation command returned the cached pilot and made **no model/API calls**. No original source MP4 was persistently restored and no model was trained.
+- Rerunning the original annotation command returned the cached pilot and made **no model/API calls**. No original source MP4 was persistently restored. The later human-only training result is recorded above; it does not alter the original pilot evidence.
 
 Run from the repository root using `~/Library/Caches/TactiqAI/backend-m17/bin/python`:
 

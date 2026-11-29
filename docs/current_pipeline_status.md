@@ -6,6 +6,8 @@ A second, isolated 20-image long-broadcast collection is prepared after inspecti
 
 **Training run, 2026-11-28:** the completed M25 reviews supplied 32 latest human decisions (27 visible, four not visible, one uncertain). An eight-epoch M22-style **development-only** candidate used 26 time-separated same-match rows for fitting and six visible frames for holdout. Its selected epoch-6 holdout result was **4 TP / 1 FP / 2 FN, F1 0.727** (Wilson 95% precision interval 0.376–0.964) versus frozen M22 **3 TP / 2 FP / 3 FN, F1 0.545** on the identical six frames. The checkpoint (`d29a3841…0a59b5`) is ignored local output only. Since all rows come from Tottenham–Arsenal, this is not independent evaluation: **no production promotion, serving integration or cross-match performance claim**. [M25 report and exact limits](cv_dataset_preparation_m25.md).
 
+**Next step:** create a human-reviewed set from at least two known, different original matches; audit a whole-match train/development/sealed-holdout split before the next fit. Do not add more Tottenham–Arsenal frames to this experiment or deploy the candidate. The next decision is based on an untouched match-level holdout: keep the serving model unless the candidate improves without increasing reviewed false positives.
+
 ## M25 — 20-image pilot ready for human review — 2026-11-23
 
 [Open M25 dataset review](http://127.0.0.1:5173/?review=m25). **Eight exact previously verified short-clip labels plus 12 frames from the long Tottenham–Arsenal Azure broadcast** are prepared. The long source is **51:39.08, 1280×720, 50 FPS**; its selected images span 120–2,979.08 s. Thirty-eight source-only candidates were inspected; zero near-duplicate flags. Only the 20 pilot images entered annotation. No persistent original MP4, training or M26 work.
@@ -18,7 +20,7 @@ The existing annotation editor supports per-model overlays, accept/reject, nativ
 
 Verified: **1,175 backend run / 1,174 passed / one skip**, ten focused M25 tests, **189 frontend tests**, TypeScript/build and actual Gemini-backed M25 Chrome. Browser writes were intercepted; **zero new real human labels**. Health/ready/batch are 200 and both servers remain running; prior four-clip tracking/grounded Local Ask and canonical Azure view/Ask/media regressions pass. Start `scripts/start_backend_m23.sh`; frontend `npm --prefix frontend run dev`.
 
-**Stop for the user to review the 20 images. Twelve new images need human decisions; the eight reused labels are optional re-review.** No dataset expansion, training or M26 is started. [M25 report, sources, commands, costs and limitations](cv_dataset_preparation_m25.md) · [Aggregate evidence](evidence/cv_m25_preparation.json).
+**Historical pilot note:** its initial review phase is complete enough for the documented development-only experiment. The current required step is now independent match-level review and split audit—not more same-match fitting or deployment. [M25 report, next-step plan, sources, commands and limitations](cv_dataset_preparation_m25.md) · [Aggregate evidence](evidence/cv_m25_preparation.json).
 
 ---
 
