@@ -1,5 +1,5 @@
 """Optional M25 adapter for the existing human-review component; isolated revisions."""
-import json,math,threading,os
+import errno,json,math,threading,os
 from pathlib import Path
 from datetime import datetime,timezone
 from typing import Literal
@@ -41,9 +41,14 @@ def create_router(authorize,root='outputs/m25/dataset_v1'):
         except (OSError,ValueError,KeyError):raise HTTPException(503,'M25 pilot is not prepared or valid') from None
     def durable(path,value):
         temp=path.with_suffix('.tmp')
-        with temp.open('w') as stream:
-            json.dump(value,stream,indent=2,allow_nan=False);stream.flush();os.fsync(stream.fileno())
-        temp.chmod(0o600);os.replace(temp,path)
+        try:
+            with temp.open('w') as stream:
+                json.dump(value,stream,indent=2,allow_nan=False);stream.flush();os.fsync(stream.fileno())
+            temp.chmod(0o600);os.replace(temp,path)
+        except OSError as error:
+            temp.unlink(missing_ok=True)
+            if error.errno==errno.ENOSPC:raise HTTPException(507,'Insufficient local storage to save this review; your browser draft is retained') from None
+            raise
     def labels(dataset):
         dataset_root,_,_=selected(dataset);p=dataset_root/'human_revisions.json';return json.loads(p.read_text()) if p.exists() else []
     def find(fid,dataset):
@@ -89,7 +94,13 @@ def create_router(authorize,root='outputs/m25/dataset_v1'):
         if not set(body.rejected_proposals)<=set(proposals) or body.accepted_proposal in body.rejected_proposals:raise HTTPException(422,'Invalid proposal rejection')
         if body.accepted_proposal and (body.accepted_proposal not in proposals or list(body.bbox or [])!=proposals[body.accepted_proposal]['bbox']):raise HTTPException(422,'Accepted proposal does not match source box')
         with lock:
-            revisions=labels(dataset);_,manifest,_=selected(dataset);revision={'revision':len(revisions)+1,'saved_at_utc':datetime.now(timezone.utc).isoformat(),'image_sha256':row['image_sha256'],'source_frame_id':fid,'original_reference':row.get('existing_reference'),'batch_sha256':digest(dataset_root/manifest),**body.model_dump(mode='json')};revisions.append(revision)
+            revisions=labels(dataset);submitted=body.model_dump(mode='json')
+            # A browser can retry after the server has durably written but before
+            # its response arrives. Treat the identical latest review as success.
+            previous=next((item for item in reversed(revisions) if item.get('task_id')==fid and item.get('reviewer_id')==submitted['reviewer_id']),None)
+            if previous is not None and all(previous.get(key)==value for key,value in submitted.items()):
+                return {'saved':True,'task_id':fid,'revision':previous['revision'],'idempotent':True}
+            _,manifest,_=selected(dataset);revision={'revision':len(revisions)+1,'saved_at_utc':datetime.now(timezone.utc).isoformat(),'image_sha256':row['image_sha256'],'source_frame_id':fid,'original_reference':row.get('existing_reference'),'batch_sha256':digest(dataset_root/manifest),**submitted};revisions.append(revision)
             durable(dataset_root/'human_revisions.json',revisions)
         return {'saved':True,'task_id':fid,'revision':revision['revision']}
     return router

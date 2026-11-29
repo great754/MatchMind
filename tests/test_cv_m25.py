@@ -19,6 +19,10 @@ class DatasetTests(unittest.TestCase):
  def test_revisions_are_append_only(self):
   body=self.body();self.assertEqual(self.client.post('/cv/m25/frames/fixture/labels',json=body).status_code,200);body['bbox']=[20,30,4,5];self.client.post('/cv/m25/frames/fixture/labels',json=body)
   rows=json.loads((self.root/'human_revisions.json').read_text());self.assertEqual(len(rows),2);self.assertEqual(rows[0]['bbox'],[10,20,3,4]);self.assertEqual(rows[1]['revision'],2)
+ def test_identical_retry_is_not_a_second_revision(self):
+  body=self.body();self.assertEqual(self.client.post('/cv/m25/frames/fixture/labels',json=body).status_code,200)
+  retry=self.client.post('/cv/m25/frames/fixture/labels',json=body);self.assertEqual(retry.status_code,200);self.assertTrue(retry.json()['idempotent'])
+  self.assertEqual(len(json.loads((self.root/'human_revisions.json').read_text())),1)
  def test_frame_identity_and_bounds_rejected(self):
   body=self.body();body['bbox']=[1279,0,5,5];self.assertEqual(self.client.post('/cv/m25/frames/fixture/labels',json=body).status_code,422)
   body=self.body();body['task_id']='different';self.assertEqual(self.client.post('/cv/m25/frames/fixture/labels',json=body).status_code,422)
