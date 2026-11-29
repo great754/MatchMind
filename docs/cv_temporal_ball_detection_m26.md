@@ -56,6 +56,12 @@ Total: **six clips, 68 seconds, 1,700 frames, 45,796,462 bytes**. A read-only op
 
 All six requested windows are from one source video and therefore form **one candidate source group, not six independent matches**. Its underlying original-match provenance must be recorded before it can count toward a match-level split. They improve evaluation coverage after human review but do not satisfy the M26 three-match split requirement by themselves.
 
+The six clips are nevertheless registered as **six distinct M26 CV recording units** in `configs/training/cv_m26_youtube_sources.json`: `m26_youtube_01_22_01_35`, `m26_youtube_02_10_02_20`, `m26_youtube_02_34_02_46`, `m26_youtube_04_06_04_15`, `m26_youtube_07_00_07_10`, and `m26_youtube_04_56_05_10`. They are intentionally excluded from serving and supervised fitting until human review is complete.
+
+### Full M26 architecture run
+
+The newly created M26 model was run over **all 1,700 frames** of the six distinct recording units at a 640×360 inference view on MPS. Media SHA/ETag checks and full decode completed for every unit. This is an operational success, but a semantic failure by design: the untrained architecture's heatmap peak was ≥0.05 on **every one of 1,700 frames** (per-clip means 0.674–0.713). These activations do **not** identify footballs, and no candidate, tracker, pass, goal or statistic was generated from them. This run proves the model path works and proves that it must be trained only from human labels before it can be evaluated as a detector.
+
 ## Verification run
 
 ```sh
@@ -75,6 +81,12 @@ The verified importer and read-only operational check are:
 ```
 
 The importer refuses an existing receipt or blob overwrite. The evaluator makes no Azure writes and creates no labels.
+
+The full six-recording operational run is reproducible with:
+
+```sh
+/Users/greatabhieyighan/Library/Caches/TactiqAI/backend-m17/bin/python -m scripts.run_m26_youtube_full
+```
 
 ## Required next step
 

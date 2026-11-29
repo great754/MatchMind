@@ -1,0 +1,15 @@
+{
+  "schema_version": "cv-m26-youtube-source-registry-v1",
+  "role": "six distinct CV recording units for unlabelled M26 inference and future human review; not serving registration or training targets",
+  "source_video_id": "VzpDt1JsASw",
+  "match_group": "youtube_vzpdt1jsasw_unverified",
+  "match_identity_confirmed": false,
+  "recordings": [
+    {"recording_id":"m26_youtube_01_22_01_35","start_seconds":82,"end_seconds":95,"frames":325,"fps":25,"width":1920,"height":1080},
+    {"recording_id":"m26_youtube_02_10_02_20","start_seconds":130,"end_seconds":140,"frames":250,"fps":25,"width":1920,"height":1080},
+    {"recording_id":"m26_youtube_02_34_02_46","start_seconds":154,"end_seconds":166,"frames":300,"fps":25,"width":1920,"height":1080},
+    {"recording_id":"m26_youtube_04_06_04_15","start_seconds":246,"end_seconds":255,"frames":225,"fps":25,"width":1920,"height":1080},
+    {"recording_id":"m26_youtube_07_00_07_10","start_seconds":420,"end_seconds":430,"frames":250,"fps":25,"width":1920,"height":1080},
+    {"recording_id":"m26_youtube_04_56_05_10","start_seconds":296,"end_seconds":310,"frames":350,"fps":25,"width":1920,"height":1080}
+  ]
+}
