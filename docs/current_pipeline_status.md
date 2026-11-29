@@ -1,5 +1,13 @@
 # TactiqAI Current Pipeline Status
 
+## M26 — temporal soccer ball-detection infrastructure; cross-match experiment blocked — 2026-11-28
+
+M26 completed a read-only CourtVision source/license audit (MIT, commit `581f67e82c9e271751baffb62046cee4e1e94902`) and implemented a **separate, isolated** soccer research package: past-only FPS-aware RGB/motion inputs, heatmap/sub-cell-offset/size model definition, human-label masking, camera-motion-aware candidate linking, conservative Kalman tracking, provenance-preserving interpolation, evaluation metrics and qualitative-panel tooling. It uses no CourtVision code, weights, data, basketball/rim logic, gravity model or 3D reconstruction. It has no serving or canonical-analytics integration.
+
+**Actual readiness result:** the latest human M25 records total **32 decisions: 27 visible, four not visible and one uncertain**, all from exactly one original match (`external_vibuxer_z4ny0atm95s8`, Tottenham–Arsenal). M26 correctly refuses a whole-match train/development/sealed-test split because it requires at least three original-match groups. No model was trained, selected, promoted or evaluated cross-match; no A–E configuration score, pass result, visual comparison or generalization claim exists. Giroud remains excluded. The M26 module smoke run has compatible output tensors and its **12 focused tests passed**. [Full M26 audit, commands and next step](cv_temporal_ball_detection_m26.md).
+
+**Next step:** human-review gameplay frames from at least two additional known original matches, keep an entire third match sealed, then run the M26 experiment and inspect its visual panels. Do not add more Tottenham–Arsenal frames as a substitute, tune on Giroud, or deploy a candidate beforehand.
+
 ## M25 — separate Gemini Pro + M22 review batch ready — 2026-11-28
 
 A second, isolated 20-image long-broadcast collection is prepared after inspection of 32 Azure source candidates. It uses **only** M22 temporal proposals and Gemini 3.1 Pro proposals—no M16/M21/M23 boxes and no reused human labels. Gemini Pro completed all 20 frames: 18 valid proposed boxes, two valid no-box/uncertain results; recorded estimated standard usage is **$0.092312** under the $1 cap. The existing cached project runtime supplied PyTorch 2.15.0, so M22 completed all 20 frames without an install or a deletion. The batch contains 60 M22 boxes plus 18 Gemini Pro boxes across the 20 images and is open for review at [the Pro batch](http://127.0.0.1:5173/?review=m25&dataset=pro).
