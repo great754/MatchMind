@@ -39,6 +39,23 @@ The M26 model definition was smoke-run locally with a zero input: `1×15×96×16
 
 M26 requires at least three independently original-match groups for whole-match train, development, and sealed test. Consequently, no real M26 training, configuration A–E comparison, localization/track metric table, qualitative output, pass comparison, model selection, deployment, or promotion has been claimed. The earlier M25 same-match candidate remains historical development-only evidence, not an M26 result.
 
+## Verified Azure YouTube evaluation clips
+
+With the user's stated permission, the permitted YouTube source ID `VzpDt1JsASw` was downloaded once to a private temporary directory, then six exact re-encoded clips were made and uploaded **create-only** to `tactiqaistorage / soccertrack-v2`. The full source was not uploaded and was automatically deleted when preparation ended. Every clip was full-readback SHA-256 and ETag verified before the receipt was written locally under ignored `outputs/m26/`.
+
+| Requested source time | Frames / format | Bytes | SHA-256 prefix |
+| --- | --- | ---: | --- |
+| 01:22–01:35 | 325, 1920×1080, 25 FPS | 7,820,521 | `8089c61578a0` |
+| 02:10–02:20 | 250, 1920×1080, 25 FPS | 6,812,998 | `5a39d401e0b2` |
+| 02:34–02:46 | 300, 1920×1080, 25 FPS | 6,672,947 | `9382ea3d41a` |
+| 04:06–04:15 | 225, 1920×1080, 25 FPS | 6,929,283 | `bf64ed177946` |
+| 07:00–07:10 | 250, 1920×1080, 25 FPS | 8,891,514 | `947c06876b7` |
+| 04:56–05:10 | 350, 1920×1080, 25 FPS | 8,768,199 | `89efa15bd3cf` |
+
+Total: **six clips, 68 seconds, 1,700 frames, 45,796,462 bytes**. A read-only operational evaluation re-downloaded each ETag-pinned blob temporarily, rechecked its hash, decoded all 1,700 frames, and ran three real-frame probes per clip (18 probes). The frozen M25/M22 *development-only* proposal source yielded 174 raw candidates, 49 of which passed its existing visual gates. Those counts are neither detections nor football statistics: the clips have no human ground truth. M26’s untrained architecture path accepted all 18 inputs and yielded its expected `1×1×270×480` heatmaps plus offset/size heads. It has not been trained, selected or promoted.
+
+All six requested windows are from one source video and therefore form **one additional original-match group, not six independent matches**. They improve evaluation coverage after human review but do not satisfy the M26 three-match split requirement by themselves.
+
 ## Verification run
 
 ```sh
@@ -49,6 +66,15 @@ M26 requires at least three independently original-match groups for whole-match 
 ```
 
 Result: 12 focused tests passed. They cover past-only boundaries, context spacing, RGB-motion construction, human-label uncertainty, heatmap targets, camera-compensated linking, Mahalanobis gating, bounded occlusion prediction, explicit reacquisition, state-preserving interpolation, metrics, protected data, and the match split gate.
+
+The verified importer and read-only operational check are:
+
+```sh
+.venv/bin/python -m scripts.prepare_m26_youtube_clips --url 'https://www.youtube.com/watch?v=VzpDt1JsASw&t=9s'
+/Users/greatabhieyighan/Library/Caches/TactiqAI/backend-m17/bin/python -m scripts.evaluate_m26_youtube_clips
+```
+
+The importer refuses an existing receipt or blob overwrite. The evaluator makes no Azure writes and creates no labels.
 
 ## Required next step
 
