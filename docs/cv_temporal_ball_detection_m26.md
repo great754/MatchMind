@@ -54,7 +54,7 @@ With the user's stated permission, the permitted YouTube source ID `VzpDt1JsASw`
 
 Total: **six clips, 68 seconds, 1,700 frames, 45,796,462 bytes**. A read-only operational evaluation re-downloaded each ETag-pinned blob temporarily, rechecked its hash, decoded all 1,700 frames, and ran three real-frame probes per clip (18 probes). The frozen M25/M22 *development-only* proposal source yielded 174 raw candidates, 49 of which passed its existing visual gates. Those counts are neither detections nor football statistics: the clips have no human ground truth. M26’s untrained architecture path accepted all 18 inputs and yielded its expected `1×1×270×480` heatmaps plus offset/size heads. It has not been trained, selected or promoted.
 
-All six requested windows are from one source video and therefore form **one additional original-match group, not six independent matches**. They improve evaluation coverage after human review but do not satisfy the M26 three-match split requirement by themselves.
+All six requested windows are from one source video and therefore form **one candidate source group, not six independent matches**. Its underlying original-match provenance must be recorded before it can count toward a match-level split. They improve evaluation coverage after human review but do not satisfy the M26 three-match split requirement by themselves.
 
 ## Verification run
 
