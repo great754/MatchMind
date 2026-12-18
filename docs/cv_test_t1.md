@@ -41,3 +41,70 @@ open outputs/t1/tracking.mp4
 ```
 
 All 26 tests passed locally. A second association replay reproduced the exported data. All 541 rendered frames decoded at native size and speed. Each selected ball was present in that frame's candidate list. Each possession assignment satisfied the preceding 40-frame rule including the current frame. The next check is continuous human review on footage held out of M32 training.
+
+## Interactive Computer Vision library
+
+Open [Computer Vision](http://127.0.0.1:5173/computer-vision) from the workspace header, first-run match setup or CV Lab. The library includes the four original short CV recordings and the separate M26, M28 and M33 cuts. Full matches and pre-annotated SoccerTrack recordings stay in Match Intelligence.
+
+- Select a thumbnail to play. Use the previous and next frame controls, change playback speed, or drag along the color-coded timeline. Green means a detector box was selected, orange means a gap, grey means filtered footage and blue marks a possession spell.
+- Click a player box to pause, inspect the temporary ID and jump to its first appearance. Use **Players**, **Ball**, **Trail** and **Candidates** to change the overlays. **Annotated MP4** downloads a silent H.264 copy with player boxes, IDs, possession markers and the ball trail drawn into the footage.
+- **Next gap** and **Longest ball gaps** seek to failures to select a ball. These can include true absence. Open **Detection details** to see raw and linked counts at 0.10, 0.15 and 0.25.
+- **Compare clips** shows the filtered library and sorts by coverage. Its aggregate divides the total selected boxes by total eligible frames. The 0.15 baseline is the existing Kalman tracker run on the same filtered candidates.
+- **Human checks** scores only eligible, definite human decisions. Pink outlines show the reference box. **Next reviewed miss** seeks to a reviewed visible ball where the selection was missing or outside the 1% diagonal tolerance. A wrong location on a visible frame counts as both a miss and a false positive. M32 training and preliminary validation results are separate. The Giroud check uses the frozen, model-assisted M23 development review. The M33 clips have no scored continuous references in this view. The M34 review queue and all source labels remain unchanged.
+
+### Reproduction
+
+From the repository root, with the existing Azure login, M25 source registry, three upload receipts, model caches and FFmpeg, run the following commands. The first command resumes detection per clip. The second renders the interactive data and the annotated MP4 files. Add `--without-references` when preparing previews without the existing human-label snapshots. Later, `--refresh-checks` updates the sparse checks without rerunning inference.
+
+```sh
+PYTHON="$HOME/Library/Caches/TactiqAI/backend-m17/bin/python"
+"$PYTHON" -m scripts.prepare_t1_library
+"$PYTHON" -m scripts.publish_t1_library
+"$PYTHON" -m scripts.verify_t1_library
+"$PYTHON" -m unittest tests.test_cv_t1_library tests.test_cv_t1 tests.test_cv_m26 tests.test_cv_m34 tests.test_cv_m32 tests.test_cv_m30
+npm --prefix frontend run build
+```
+
+To serve the results, start `scripts/start_backend_m23.sh` and `npm --prefix frontend run dev` in separate terminals. With both running, execute `cd frontend && node_modules/.bin/playwright test --config playwright.t1.config.ts` for the live browser checks.
+
+Files are local to `outputs/t1/library/<recording_id>/`. The read-only API lists the clips at `/cv/t1/catalog` and serves four assets per finished clip under `/cv/t1/<recording_id>/` — `video.mp4`, `tracking.mp4`, `tracks.json` and `poster.jpg`. Local previews preserve native dimensions and the frame clock. Azure source bytes are hash-verified and temporary for downloaded clips. Existing M33 sources and YOLOX detections were reused after checking their source, detector and frame metadata. M33 cached boxes omit person scores. The adapter uses the original acceptance floor in an unused tracker field and reports no invented person score.
+
+The original test_match run retains its own shirt preset. Other clips use neutral HSV shirt estimates. They can include officials and sideline detections, so the closest track is a possession hypothesis. Camera translation cannot fully account for zoom or parallax. Sparse checks can overstate generalization, especially on training clips. The system uses the unchanged M32 weights for offline analysis. No Gemini call or Azure upload is required.
+
+### Verified library results · 2026-12-18
+
+T1 selected a detector box in **5,370 of 7,827 gameplay frames (68.61%)**. The Kalman baseline selected 3,530 (45.10%). Of 8,051 total frames, the filter excluded 224. 18 of 23 clips reached 60% output coverage. The run produced 98,317 person boxes and one estimated possession spell lasting 19 frames. Both video files per recording were checked for frame count, dimensions and speed. Each selected ball had detector support on that frame. No possession assignment violated the proximity rule.
+
+The last column counts center matches among reviewed visible balls in eligible frames. A dash means no scored labels. Training examples are useful for diagnosis only. The protected Giroud sample is separate from training and was previously reviewed with proposals. None of these counts measures continuous tracking accuracy.
+
+| Clip | Observed / eligible | T1 | Kalman | Boxes | Track IDs | Spells | Human check |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| [test_match](http://127.0.0.1:5173/computer-vision?clip=test_match) | 457/538 | 84.94% | 65.06% | 4,525 | 110 | 1 | 67/69 M32 training |
+| [team_goal](http://127.0.0.1:5173/computer-vision?clip=team_goal) | 371/500 | 74.20% | 66.40% | 5,437 | 55 | 0 | 59/64 M32 training |
+| [giroud](http://127.0.0.1:5173/computer-vision?clip=giroud) | 196/450 | 43.56% | 20.00% | 5,763 | 80 | 0 | 9/31 M23 protected development |
+| [southampton](http://127.0.0.1:5173/computer-vision?clip=southampton) | 419/660 | 63.48% | 32.12% | 8,712 | 64 | 0 | 60/69 M32 training |
+| [m26_youtube_01_22_01_35](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_01_22_01_35) | 224/307 | 72.96% | 53.75% | 4,792 | 40 | 0 | 12/15 M32 training |
+| [m26_youtube_02_10_02_20](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_02_10_02_20) | 150/248 | 60.48% | 37.10% | 3,411 | 24 | 0 | 13/15 M32 training |
+| [m26_youtube_02_34_02_46](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_02_34_02_46) | 210/298 | 70.47% | 27.85% | 4,395 | 61 | 0 | 9/14 M32 training |
+| [m26_youtube_04_06_04_15](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_04_06_04_15) | 89/180 | 49.44% | 7.78% | 2,102 | 42 | 0 | 5/7 M32 training |
+| [m26_youtube_07_00_07_10](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_07_00_07_10) | 147/217 | 67.74% | 35.02% | 3,180 | 43 | 0 | 12/15 M32 training |
+| [m26_youtube_04_56_05_10](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_04_56_05_10) | 181/336 | 53.87% | 43.45% | 5,419 | 54 | 0 | 12/14 M32 training |
+| [m28_youtube_01_05_01_21](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_01_05_01_21) | 346/400 | 86.50% | 75.25% | 4,267 | 59 | 0 | 18/19 M32 training |
+| [m28_youtube_02_03_02_16](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_02_03_02_16) | 214/304 | 70.39% | 56.91% | 3,074 | 47 | 0 | 13/18 M32 validation |
+| [m28_youtube_02_51_03_05](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_02_51_03_05) | 306/340 | 90.00% | 78.24% | 3,360 | 47 | 0 | 20/20 M32 training |
+| [m28_youtube_03_33_03_55](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_03_33_03_55) | 386/550 | 70.18% | 52.36% | 7,942 | 83 | 0 | 19/20 M32 training |
+| [m28_youtube_04_24_04_43](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_04_24_04_43) | 292/475 | 61.47% | 42.11% | 5,496 | 62 | 0 | 10/15 M32 validation |
+| [m28_youtube_05_23_05_36](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_05_23_05_36) | 217/311 | 69.77% | 42.44% | 3,251 | 62 | 0 | 14/15 M32 training |
+| [youtube_aQds7_Drif0_07_28_07_40](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_07_28_07_40) | 194/300 | 64.67% | 32.67% | 4,261 | 38 | 0 | — |
+| [youtube_aQds7_Drif0_08_40_08_52](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_08_40_08_52) | 169/238 | 71.01% | 32.77% | 3,676 | 53 | 0 | — |
+| [youtube_aQds7_Drif0_09_20_09_25](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_09_20_09_25) | 101/125 | 80.80% | 42.40% | 1,430 | 15 | 0 | — |
+| [youtube_aQds7_Drif0_09_32_09_39](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_09_32_09_39) | 90/175 | 51.43% | 21.71% | 2,199 | 39 | 0 | — |
+| [youtube_aQds7_Drif0_10_31_10_41](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_10_31_10_41) | 199/250 | 79.60% | 50.80% | 3,076 | 30 | 0 | — |
+| [youtube_aQds7_Drif0_16_36_16_46](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_16_36_16_46) | 200/250 | 80.00% | 59.20% | 2,902 | 40 | 0 | — |
+| [youtube_aQds7_Drif0_19_20_19_35](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_19_20_19_35) | 212/375 | 56.53% | 18.13% | 5,647 | 57 | 0 | — |
+
+### Verification and interpretation
+
+All 32 Python tests, 189 frontend tests and three live browser tests passed. The production frontend build passed. Browser checks opened each of the 23 clips, sought to the middle frame, checked the displayed coverage and requested a byte range from each annotated MP4. The separate media verifier decoded all 46 videos.
+
+Of the reviewed visible balls on eligible frames, T1 located 320 of 356 on training examples, 23 of 33 on the preliminary M32 validation examples and 9 of 31 on protected Giroud footage. Giroud had 13 selections across those 31 frames, including four outside the center tolerance. Use **Next reviewed miss** there to inspect errors. The seven M33 clips still need continuous human references to evaluate accuracy on that footage.
