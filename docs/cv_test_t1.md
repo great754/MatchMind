@@ -110,11 +110,70 @@ All 32 Python tests, 189 frontend tests and three live browser tests passed. The
 Of the reviewed visible balls on eligible frames, T1 located 320 of 356 on training examples, 23 of 33 on the preliminary M32 validation examples and 9 of 31 on protected Giroud footage. Giroud had 13 selections across those 31 frames, including four outside the center tolerance. Use **Next reviewed miss** there to inspect errors. The seven M33 clips still need continuous human references to evaluate accuracy on that footage.
 
 
-## Pitch homography · 2026-12-18
+## Camera motion recovery · 2026-12-18
+
+[Open Test Match](http://127.0.0.1:5173/computer-vision?clip=test_match) and seek to 00:06.46 (display frame 156). Select **Pitch lines** and expand the map. Amber marks a **Motion estimate**. The panel shows the nearest reference frame, elapsed time and estimated displacement of the view center in reference-image pixels. Positive x points right and positive y points down. This measures framing change, including pan and zoom. It does not measure physical camera travel. The map uses existing T1 player feet and ball centers.
+
+The updated map covers **7,238 of 7,827 eligible gameplay frames (92.47%)**, up from 6,174 (78.88%). Every clip reaches at least 80%. Of the 7,238 mapped frames, 1,083 use the new motion estimates. The recovery pass rejected 19 previous fits in the M33 16:36–16:46 clip where the camera projected the players off the pitch. The net gain is 1,064 frames. Of 8,051 decoded frames, 224 are still filtered and 589 eligible frames are unmapped. The largest remaining Test Match gap spans zero-based frames 335–420. The source videos, annotations, T1 detections, possession and all other non-pitch timeline fields stayed unchanged.
+
+The offline pass tracks static features on and around the field, excluding player boxes and common broadcast graphics. It checks forward and backward optical flow and estimates a robust translation, rotation and scale. It can retry with the T1 pan measurement as an initial guess. Each missing frame uses the accumulated inverse image movement from an existing reference, or the corresponding backward estimate from a later reference. Where both are available the estimates must agree over the visible field. A fresh estimate cannot reset its own time limit. Known cuts, unsupported motion, implausible geometry, excessive travel and conflicting estimates stop recovery. Slow motion can continue up to three seconds, or four with recent touchline support. Filtered frames never display positions.
+
+### Simulated loss of camera fit
+
+The check hides the camera fits after the first frame in windows with existing mappings and tests forward recovery. It compares projected player foot positions with the hidden last fit, taking the median within each frame and then across paired windows. The comparison excludes windows where recovery abstained. The hidden fits can themselves use motion and share model errors. These are internal agreement checks, with no independent metric ground truth.
+
+| Gap | Recovered / tried | Holding the previous fit | Motion recovery |
+| --- | ---: | ---: | ---: |
+| 0.5 s | 428 / 437 | 2.070 m | 0.239 m |
+| 1.0 s | 156 / 162 | 4.071 m | 0.297 m |
+
+### Regenerate and verify
+
+After preparing the T1 library, run the following from the repository root. Omit `--recompute-motion` to reuse the local camera cache. Add `--clip test_match` for a single clip. The analysis is available in the interactive map, with no change to the MP4 files.
+
+```sh
+PYTHON="$HOME/Library/Caches/TactiqAI/backend-m17/bin/python"
+"$PYTHON" -m scripts.prepare_t1_pitch --device mps --recompute-motion
+"$PYTHON" -m scripts.check_t1_camera
+"$PYTHON" -m unittest tests.test_t1_camera tests.test_t1_pitch tests.test_cv_t1_library tests.test_cv_t1
+npm --prefix frontend run build
+npm --prefix frontend test -- --run
+(cd frontend && node_modules/.bin/playwright test --config playwright.t1.config.ts)
+```
+
+All 24 focused Python tests, 191 frontend tests and four live browser tests passed. The production build passed with the existing bundle-size warning. Recomputing Test Match motion reproduced its cache byte for byte. Replaying the new recovery on the saved baseline reproduced all 23 published timelines. Chrome checked seeking and playback across the library, forward and backward estimates, a missing camera fit and a filtered frame.
+
+| Clip | Previous mapped | Updated mapped / gameplay | Motion estimates | Coverage |
+| --- | ---: | ---: | ---: | ---: |
+| [test_match](http://127.0.0.1:5173/computer-vision?clip=test_match) | 269 | 431 / 538 | 162 | 80.11% |
+| [team_goal](http://127.0.0.1:5173/computer-vision?clip=team_goal) | 456 | 462 / 500 | 6 | 92.40% |
+| [giroud](http://127.0.0.1:5173/computer-vision?clip=giroud) | 442 | 450 / 450 | 8 | 100.00% |
+| [southampton](http://127.0.0.1:5173/computer-vision?clip=southampton) | 600 | 632 / 660 | 32 | 95.76% |
+| [m26_youtube_01_22_01_35](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_01_22_01_35) | 293 | 303 / 307 | 10 | 98.70% |
+| [m26_youtube_02_10_02_20](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_02_10_02_20) | 246 | 248 / 248 | 2 | 100.00% |
+| [m26_youtube_02_34_02_46](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_02_34_02_46) | 206 | 280 / 298 | 74 | 93.96% |
+| [m26_youtube_04_06_04_15](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_04_06_04_15) | 94 | 147 / 180 | 53 | 81.67% |
+| [m26_youtube_07_00_07_10](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_07_00_07_10) | 159 | 217 / 217 | 58 | 100.00% |
+| [m26_youtube_04_56_05_10](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_04_56_05_10) | 180 | 310 / 336 | 130 | 92.26% |
+| [m28_youtube_01_05_01_21](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_01_05_01_21) | 248 | 343 / 400 | 95 | 85.75% |
+| [m28_youtube_02_03_02_16](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_02_03_02_16) | 237 | 299 / 304 | 62 | 98.36% |
+| [m28_youtube_02_51_03_05](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_02_51_03_05) | 239 | 340 / 340 | 101 | 100.00% |
+| [m28_youtube_03_33_03_55](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_03_33_03_55) | 456 | 506 / 550 | 50 | 92.00% |
+| [m28_youtube_04_24_04_43](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_04_24_04_43) | 386 | 430 / 475 | 44 | 90.53% |
+| [m28_youtube_05_23_05_36](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_05_23_05_36) | 219 | 273 / 311 | 54 | 87.78% |
+| [youtube_aQds7_Drif0_07_28_07_40](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_07_28_07_40) | 262 | 267 / 300 | 5 | 89.00% |
+| [youtube_aQds7_Drif0_08_40_08_52](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_08_40_08_52) | 199 | 227 / 238 | 28 | 95.38% |
+| [youtube_aQds7_Drif0_09_20_09_25](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_09_20_09_25) | 125 | 125 / 125 | 0 | 100.00% |
+| [youtube_aQds7_Drif0_09_32_09_39](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_09_32_09_39) | 175 | 175 / 175 | 0 | 100.00% |
+| [youtube_aQds7_Drif0_10_31_10_41](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_10_31_10_41) | 250 | 250 / 250 | 0 | 100.00% |
+| [youtube_aQds7_Drif0_16_36_16_46](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_16_36_16_46) | 135 | 216 / 250 | 100 | 86.40% |
+| [youtube_aQds7_Drif0_19_20_19_35](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_19_20_19_35) | 298 | 307 / 375 | 9 | 81.87% |
+
+## Original pitch mapping baseline · 2026-12-18
 
 [Open a fully mapped example](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_09_20_09_25). The map sits beside the video on desktop and below the controls on small screens. Expand it with the arrows, select a player in either view, and enable **Pitch lines** to check the estimated geometry against the video. The light area shows the camera footprint on a 105 × 68 m pitch. Green segments below the map mark frames with a transform. **Next mapped frame** skips gaps and wraps at the end. The downloadable MP4 retains the original T1 overlays. The map is interactive in the browser.
 
-The pitch is mapped on **6,174 of 7,827 eligible frames (78.88%)** across all 23 clips. The in-bounds projections include 74,689 player observations and 4,030 ball detections. These figures measure availability. Independent metre-level accuracy is unknown. The map projects player feet and ball centers onto the ground. Airborne balls, boxes cut off at the frame edge, occlusion and camera drift can all cause errors. No projection fills a missing detection.
+The first pass mapped the pitch on **6,174 of 7,827 eligible frames (78.88%)** across all 23 clips. The in-bounds projections include 74,689 player observations and 4,030 ball detections. These figures measure availability. Independent metre-level accuracy is unknown. The map projects player feet and ball centers onto the ground. Airborne balls, boxes cut off at the frame edge, occlusion and camera drift can all cause errors. No projection fills a missing detection.
 
 The four originals reuse frozen M8 camera matrices after source, clock and frame-file checks. The other 19 clips use the local TVCalib checkpoint on every twelfth preview frame and the final frame. Two initial camera poses are fitted to line and arc pixels with a projective correction for cropped broadcasts. The fit checks separate pixels from the same segmentation, consistency between starts and the visible footprint. Player-masked optical flow carries estimates for up to one second from each anchor. Missing motion support or conflicting forward and backward estimates leave gaps. No changes were made to the player, ball or possession results.
 

@@ -50,7 +50,7 @@ def sample(clips, device):
                 }
         finally:
             video.release()
-        write(cache, dict(sha256=clip["sha256"], frames=frames))
+        write(cache, {"sha256": clip["sha256"], "frames": frames})
         print(
             clip["id"],
             len(frames),
@@ -59,7 +59,7 @@ def sample(clips, device):
         )
 
 
-def original(clip):
+def original(clip, cuts):
     from hashlib import file_digest
 
     name = clip["id"]
@@ -77,11 +77,17 @@ def original(clip):
         if file_digest(file, "sha256").hexdigest() != manifest["frames_sha256"]:
             raise ValueError("M8 camera hash mismatch")
         file.seek(0)
+        epoch = None
         for i, line in enumerate(file):
             row = json.loads(line)
             if row["frame"] != i:
                 raise ValueError("M8 frame sequence changed")
             cam = row["camera"]
+            if cam["continuity"] == "cut" or (
+                epoch is not None and cam["epoch"] != epoch
+            ):
+                cuts.add(i)
+            epoch = cam["epoch"]
             if not cam["calibration_valid"]:
                 yield None
             else:
@@ -92,7 +98,7 @@ def original(clip):
 
 
 def estimate(clip, frames):
-    from src.vision.t1_pitch import fit, measure, link
+    from src.vision.t1_pitch import fit, link, measure
 
     folder = ROOT / clip["id"]
     data = json.loads((folder / "pitch-lines.json").read_text())
@@ -112,18 +118,21 @@ def estimate(clip, frames):
             video.release()
         write(
             flow,
-            dict(
-                sha256=clip["sha256"],
-                steps=[None if s is None else s.tolist() for s in steps],
-            ),
+            {
+                "sha256": clip["sha256"],
+                "steps": [None if s is None else s.tolist() for s in steps],
+            },
         )
     cache = json.loads(flow.read_text())
     if cache["sha256"] != clip["sha256"] or len(cache["steps"]) != len(frames):
         raise ValueError("Wrong pitch motion cache")
-    return link(anchors, cache["steps"], clip["width"], clip["height"], clip["fps"])
+    return link(
+        anchors, cache["steps"], clip["width"], clip["height"], clip["fps"]
+    ), data["frames"]
 
 
-def publish(clip):
+def publish(clip, recompute_motion=False):
+    from src.vision.t1_camera import measure_steps, recover
     from src.vision.t1_pitch import mapping
 
     path = ROOT / clip["id"] / "tracks.json"
@@ -136,17 +145,50 @@ def publish(clip):
         or any(f["frame"] != i for i, f in enumerate(frames))
     ):
         raise ValueError("Wrong T1 recording or timeline")
-    solutions = (
-        original(clip) if clip["group"] == "Originals" else estimate(clip, frames)
-    )
+    cuts = set()
+    if clip["group"] == "Originals":
+        solutions, markings = original(clip, cuts), None
+    else:
+        solutions, markings = estimate(clip, frames)
     for frame, solution in zip(frames, solutions, strict=True):
         frame["pitch"] = (
             mapping(solution, clip["width"], clip["height"])
             if frame["eligible"]
             else None
         )
+    baseline = sum(bool(f["pitch"]) for f in frames)
+    cache_path = path.with_name("pitch-camera-v5.json")
+    if recompute_motion or not cache_path.exists():
+        steps = measure_steps(path.with_name("video.mp4"), clip, frames)
+        write(cache_path, {"sha256": clip["sha256"], "steps": steps})
+    cache = json.loads(cache_path.read_text())
+    if cache["sha256"] != clip["sha256"]:
+        raise ValueError("Camera motion belongs to a different clip")
+    recover(
+        frames,
+        cache["steps"],
+        clip["width"],
+        clip["height"],
+        clip["fps"],
+        cuts,
+        markings,
+    )
     count = sum(bool(f["pitch"]) for f in frames)
-    print(clip["id"], count, result["summary"]["gameplay"], flush=True)
+    estimated = sum(
+        f["pitch"] is not None and f["pitch"]["source"] == "estimated" for f in frames
+    )
+    print(
+        clip["id"],
+        "mapped",
+        count,
+        "of",
+        result["summary"]["gameplay"],
+        "baseline",
+        baseline,
+        "estimated",
+        estimated,
+        flush=True,
+    )
     write(path, result)
 
 
@@ -154,7 +196,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", choices=["cpu", "mps"], default="cpu")
     parser.add_argument("--clip", help="Process a single library ID")
+    parser.add_argument(
+        "--recompute-motion",
+        action="store_true",
+        help="Re-measure camera motion from the local previews",
+    )
     args = parser.parse_args()
+    cv2.setNumThreads(3)
     clips = json.loads((ROOT / "index.json").read_text())
     if args.clip:
         clips = [c for c in clips if c["id"] == args.clip]
@@ -162,4 +210,4 @@ if __name__ == "__main__":
             parser.error("Unknown clip")
     sample([c for c in clips if c["group"] != "Originals"], args.device)
     for clip in clips:
-        publish(clip)
+        publish(clip, args.recompute_motion)

@@ -7,6 +7,9 @@ export const pitchSchema = z.object({
   h: z.array(z.number()).length(9),
   region: z.array(point).min(3),
   source: z.string(),
+  anchor: z.number().int().nonnegative().optional(),
+  shift_px: point.optional(),
+  bidirectional: z.boolean().optional(),
 });
 
 type Point = [number, number];
@@ -163,7 +166,14 @@ export function T1Pitch({
   const f = frames[index],
     pitch = f.pitch;
   const mapped = useMemo(() => frames.filter((r) => r.pitch), [frames]);
-  const segments = useMemo(() => mapped.map((r) => 'M' + r.frame + ' 0.5h1').join(''), [mapped]);
+  const estimated = pitch?.source === 'estimated';
+  const segments = useMemo(() => {
+    const estimates = mapped.filter((r) => r.pitch?.source === 'estimated');
+    function marks(rows: Frame[]) {
+      return rows.map((r) => 'M' + r.frame + ' 0.5h1').join('');
+    }
+    return { mapped: marks(mapped), estimated: marks(estimates), count: estimates.length };
+  }, [mapped]);
   const next = mapped.find((r) => r.frame > index) ?? mapped[0];
   const players = f.players.flatMap((p) => {
     const xy = project(f, p.foot);
@@ -188,8 +198,8 @@ export function T1Pitch({
           {pitch && (
             <polygon
               points={pitch.region.join(' ')}
-              fill="#b5f5ca27"
-              stroke="#aef5cc"
+              fill={estimated ? '#ffb56626' : '#b5f5ca27'}
+              stroke={estimated ? '#ffbd78' : '#aef5cc'}
               strokeWidth=".4"
               strokeDasharray="1.5 1"
             >
@@ -268,15 +278,18 @@ export function T1Pitch({
           </div>
         )}
       </div>
-      <div className="t1-map-info">
+      <div className="t1-map-info" data-estimated={estimated}>
         <span>
-          {pitch
-            ? pitch.source === 'landmarks' || pitch.source === 'M8 direct_calibrated'
-              ? 'Landmarks'
-              : 'Camera tracking'
-            : 'Unmapped'}
+          {estimated
+            ? 'Motion estimate'
+            : pitch
+              ? pitch.source === 'landmarks' || pitch.source === 'M8 direct_calibrated'
+                ? 'Landmarks'
+                : 'Camera tracking'
+              : 'Unmapped'}
         </span>
         <span>
+          {gameplay ? ((100 * mapped.length) / gameplay).toFixed(1) + '% · ' : ''}
           {mapped.length} / {gameplay} mapped
         </span>
       </div>
@@ -287,8 +300,9 @@ export function T1Pitch({
         viewBox={'0 0 ' + frames.length + ' 1'}
         preserveAspectRatio="none"
       >
-        <title>Green shows mapped frames. The white marker follows playback.</title>
-        <path stroke="#78cda3" strokeWidth="1" d={segments} />
+        <title>Green shows existing fits. Amber shows camera motion estimates. White marks playback.</title>
+        <path stroke="#78cda3" strokeWidth="1" d={segments.mapped} />
+        <path stroke="#ffbd78" strokeWidth="1" d={segments.estimated} />
         <line
           x1={index + 0.5}
           x2={index + 0.5}
@@ -298,6 +312,22 @@ export function T1Pitch({
           strokeWidth={frames.length / 100}
         />
       </svg>
+      {segments.count > 0 && (
+        <p className="t1-map-key">
+          <i /> {segments.count} estimated frames
+        </p>
+      )}
+      {estimated && pitch.anchor !== undefined && pitch.shift_px && (
+        <p
+          className="t1-motion"
+          title="Displacement of the camera view center in the reference image. Positive values mean right and down."
+        >
+          {pitch.bidirectional ? 'Blended' : 'Tracked'} · {(Math.abs(index - pitch.anchor) / fps).toFixed(2)}s{' '}
+          {pitch.anchor < index ? 'after' : 'before'} frame {pitch.anchor + 1}
+          <br />
+          View shift · x {Math.round(pitch.shift_px[0])} px · y {Math.round(pitch.shift_px[1])} px
+        </p>
+      )}
       <p>
         {selected !== null
           ? '#' +

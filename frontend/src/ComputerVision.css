@@ -851,3 +851,15 @@ main.t1 {
   margin: 8px 0;
   background: #394248;
 }
+.t1-map-info[data-estimated='true'] span:first-child,
+.t1-map-key i {
+  color: #ffbd78;
+}
+.t1-map .t1-map-key,
+.t1-map .t1-motion {
+  font-size: 12px;
+  margin: 5px 0;
+}
+.t1-map .t1-motion {
+  color: #ffd7ab;
+}
