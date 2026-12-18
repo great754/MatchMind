@@ -1,6 +1,7 @@
 """Run the two frozen detectors on the pinned Azure test_match source."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -56,15 +57,20 @@ def gameplay(grass, heights, height):
     )
 
 
-def inspect_frame(frame, yolo):
+def inspect_frame(frame, yolo, boxes=None):
     height, width = frame.shape[:2]
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     pitch = cv2.inRange(hsv, (26, 40, 30), (90, 255, 255))
     grass = cv2.countNonZero(pitch) / pitch.size
     people = []
     if grass >= 0.50:
-        for person in yolo.detect(frame):
-            x, y, w, h = person.bbox
+        detections = (
+            ((p.bbox, p.detection_confidence) for p in yolo.detect(frame))
+            if boxes is None
+            else ((p["box"], None) for p in boxes)
+        )
+        for box, score in detections:
+            x, y, w, h = box
             # Check the region around the feet, including the pitch either side.
             near = pitch[
                 int(y + 0.86 * h) : min(height, int(y + 1.14 * h)),
@@ -87,8 +93,8 @@ def inspect_frame(frame, yolo):
                 bins = np.argwhere(histogram)
                 people.append(
                     {
-                        "box": person.bbox,
-                        "score": person.detection_confidence,
+                        "box": box,
+                        "score": score,
                         "shirt": [
                             [
                                 int(a * 5 + 2),
@@ -104,7 +110,29 @@ def inspect_frame(frame, yolo):
     return {"grass": grass, "eligible": bool(keep), "people": people if keep else []}
 
 
-def infer(path):
+def inspected_frames(capture, clip, yolo, boxes):
+    """Overlap one CPU person detection with the preceding GPU ball pass."""
+
+    def read(index):
+        ok, frame = capture.read()
+        if not ok:
+            return None
+        if frame.shape[:2] != (clip["height"], clip["width"]):
+            raise ValueError("Unexpected image size")
+        return frame, inspect_frame(
+            frame, yolo, boxes[index] if boxes is not None else None
+        )
+
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        pending = worker.submit(read, 0)
+        index = 0
+        while (pair := pending.result()) is not None:
+            index += 1
+            pending = worker.submit(read, index)
+            yield pair
+
+
+def infer(path, clip=CLIP, root=ROOT, boxes=None):
     import torch
 
     if digest(CHECKPOINT) != BALL_HASH:
@@ -117,18 +145,14 @@ def infer(path):
         torch.load(CHECKPOINT, weights_only=True, map_location="cpu")["model"]
     )
     model.eval().to(device)
-    yolo = YoloXDetector(WEIGHTS)
+    yolo = YoloXDetector(WEIGHTS) if boxes is None else None
     capture = cv2.VideoCapture(str(path))
     previous, history, rows = None, [], []
     try:
-        if abs(capture.get(cv2.CAP_PROP_FPS) - CLIP["fps"]) > 0.001:
+        if abs(capture.get(cv2.CAP_PROP_FPS) - clip["fps"]) > 0.001:
             raise ValueError("Unexpected FPS")
-        while (read := capture.read())[0]:
-            frame = read[1]
+        for frame, row in inspected_frames(capture, clip, yolo, boxes):
             h, w = frame.shape[:2]
-            if (w, h) != (CLIP["width"], CLIP["height"]):
-                raise ValueError("Unexpected image size")
-            row = inspect_frame(frame, yolo)
             row.update(frame=len(rows), pan=(0.0, 0.0), candidates=[])
             if row["eligible"]:
                 if previous is not None:
@@ -139,7 +163,13 @@ def infer(path):
                     prediction = model(
                         torch.from_numpy(temporal_stack(history))[None].to(device)
                     )
-                    values = decode(prediction, SIZE, mapping, top_k=5, threshold=0.05)
+                    values = decode(
+                        {key: value.cpu() for key, value in prediction.items()},
+                        SIZE,
+                        mapping,
+                        top_k=5,
+                        threshold=0.05,
+                    )
                 row["candidates"] = [
                     c
                     for c in values
@@ -156,21 +186,21 @@ def infer(path):
                 )
     finally:
         capture.release()
-    if len(rows) != CLIP["frames"]:
+    if len(rows) != clip["frames"]:
         raise ValueError("Incomplete source")
     result = json_value(
         dict(
-            source=CLIP,
+            source=clip,
             ball_sha256=BALL_HASH,
             person_sha256=MODEL_SHA256,
             device=device,
             frames=rows,
         )
     )
-    ROOT.mkdir(exist_ok=True, parents=True)
-    temp = ROOT / "detections.partial"
+    root.mkdir(exist_ok=True, parents=True)
+    temp = root / "detections.partial"
     temp.write_text(json.dumps(result, allow_nan=False))
-    temp.replace(ROOT / "detections.json")
+    temp.replace(root / "detections.json")
 
 
 if __name__ == "__main__":

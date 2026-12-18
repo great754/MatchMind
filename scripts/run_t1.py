@@ -39,24 +39,22 @@ def baseline(rows):
     return count
 
 
-def analyze(data, preset):
+def analyze(data, preset, clip=CLIP):
     rows = data["frames"]
     if (
-        data["source"] != CLIP
+        data["source"] != clip
         or data["ball_sha256"] != BALL_HASH
         or data["person_sha256"] != MODEL_SHA256
-        or [r["frame"] for r in rows] != list(range(CLIP["frames"]))
+        or [r["frame"] for r in rows] != list(range(clip["frames"]))
     ):
         raise ValueError("Incompatible T1 inputs")
     eligible = sum(r["eligible"] for r in rows)
-    if not eligible:
-        raise ValueError("No gameplay")
     players = Players(preset)
     possession = Possession()
     selected = associate(rows)
     frames, summary = [], Counter()
     for i, (r, hit) in enumerate(zip(rows, selected, strict=True)):
-        people = players.step(r, i / CLIP["fps"], (CLIP["width"], CLIP["height"]))
+        people = players.step(r, i / clip["fps"], (clip["width"], clip["height"]))
         owner = possession.step(people, hit["center"] if hit else None)
         summary.update(p["team"] for p in people)
         frames.append(
@@ -76,13 +74,13 @@ def analyze(data, preset):
     stats = dict(
         preset=preset,
         frames=len(rows),
-        fps=CLIP["fps"],
+        fps=clip["fps"],
         gameplay=eligible,
         grass_min=min(r["grass"] for r in rows),
         filtered_frames=[f["frame"] for f in frames if not f["eligible"]],
         kalman_observed=baseline(rows),
         observed=observed,
-        coverage=observed / eligible,
+        coverage=observed / eligible if eligible else None,
         thresholds={
             str(t): dict(
                 raw=sum(any(c["score"] >= t for c in r["candidates"]) for r in rows),
@@ -99,7 +97,7 @@ def analyze(data, preset):
         dict(
             summary=stats,
             frames=frames,
-            source_sha256=CLIP["sha256"],
+            source_sha256=clip["sha256"],
             ball_sha256=BALL_HASH,
             person_sha256=MODEL_SHA256,
             threshold=0.15,
@@ -115,6 +113,12 @@ COLORS = {
     "Real Madrid": (255, 255, 255),
     "Barcelona": (251, 128, 90),
     "Unknown": (178, 178, 178),
+    "Blue": (255, 156, 77),
+    "Purple": (244, 117, 201),
+    "White": (255, 255, 255),
+    "Dark": (220, 171, 146),
+    "Grey": (197, 201, 203),
+    "Orange": (56, 151, 255),
 }
 
 
@@ -182,22 +186,25 @@ def paint(image, frame, trail):
         else f"Proximity {frame['streak']}/40"
     )
     title = f"T1    Frame {frame['frame']:03d}    {state}    {owner}"
-    cv2.rectangle(image, (14, 14), (680, 58), (20, 26, 32), -1)
+    scale = min(1.0, image.shape[1] / 1080)
+    cv2.rectangle(
+        image, (10, 10), (int(682 * scale), int(50 * scale) + 10), (20, 26, 32), -1
+    )
     cv2.putText(
         image,
         title,
-        (28, 44),
+        (18, int(34 * scale) + 10),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.74,
+        0.74 * scale,
         (255, 255, 255),
-        2,
+        max(1, round(2 * scale)),
         cv2.LINE_AA,
     )
 
 
-def export(path, result, output):
+def export(path, result, output, clip=CLIP):
     capture = cv2.VideoCapture(str(path))
-    rate = str(Fraction(CLIP["fps"]).limit_denominator(10000))
+    rate = str(Fraction(clip["fps"]).limit_denominator(10000))
     target = output / "tracking.partial.mp4"
     command = [
         "ffmpeg",
@@ -209,7 +216,7 @@ def export(path, result, output):
         "-pix_fmt",
         "bgr24",
         "-s",
-        f"{CLIP['width']}x{CLIP['height']}",
+        f"{clip['width']}x{clip['height']}",
         "-r",
         rate,
         "-i",

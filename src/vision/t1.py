@@ -11,13 +11,34 @@ from src.vision.world.tracking import ShortTermTracker
 
 def shirt_votes(shirt, preset):
     """Count pixels from the upper torso. Hue uses OpenCV's 0..179 scale."""
-    if preset not in ("test_match", "clasico"):
+    if preset not in ("test_match", "clasico", "colors"):
         raise ValueError("Unknown kit preset")
     counts = Counter()
     total = sum(n for _, _, _, n in shirt)
     for h, s, v, n in shirt:
         red = (h >= 160 or h < 10) and s >= 80 and v >= 48
-        if preset == "clasico":
+        if preset == "colors":
+            # Most clips have no fixture or kit metadata. Describe the shirt,
+            # never infer a club or an official from a particular hue.
+            if v < 65:
+                counts["Dark"] += n
+            elif s <= 48 and v >= 160:
+                counts["White"] += n
+            elif s <= 48:
+                counts["Grey"] += n
+            elif red:
+                counts["Red"] += n
+            elif h < 22:
+                counts["Orange"] += n
+            elif h <= 37 and v >= 144:
+                counts["Yellow"] += n
+            elif 78 <= h <= 100:
+                counts["Cyan"] += n
+            elif 100 < h <= 130:
+                counts["Blue"] += n
+            elif h > 130:
+                counts["Purple"] += n
+        elif preset == "clasico":
             if red or (103 <= h <= 135 and s >= 80 and v >= 48):
                 counts["Barcelona"] += n
             elif s <= 48 and v >= 176:
@@ -92,6 +113,12 @@ class Players:
                     "Real Madrid",
                     "Referee",
                     "Cyan",
+                    "Blue",
+                    "White",
+                    "Grey",
+                    "Dark",
+                    "Orange",
+                    "Purple",
                 )
             )
             label = classify([votes])
@@ -99,7 +126,12 @@ class Players:
             detections.append(
                 Detection(
                     bbox=person["box"],
-                    detection_confidence=person["score"],
+                    # M33 stores accepted boxes only. Use the known YOLOX
+                    # acceptance floor for the required (unused) tracker field.
+                    # Never expose it as a measured score.
+                    detection_confidence=0.4
+                    if person["score"] is None
+                    else person["score"],
                     appearance=appearance,
                     team=team,
                 )

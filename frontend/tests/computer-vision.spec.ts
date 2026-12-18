@@ -1,0 +1,107 @@
+import { test, expect } from '@playwright/test';
+
+test('T1 video playback, overlay controls, selects, seeking and mobile layout', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/computer-vision?clip=test_match');
+  await expect(page.locator('.t1-figure')).toHaveText('84.94%', { timeout: 30000 });
+  const video = page.locator('video');
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(1);
+  const lens = await video.boundingBox();
+  expect(lens!.height).toBeGreaterThan(300);
+  expect(Math.abs(lens!.width - lens!.height)).toBeLessThan(2);
+  await page.screenshot({ path: '../outputs/t1/desktop.png' });
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(0.12);
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+  const step = page.getByRole('slider', { name: 'Seek frame' });
+  const start = Number(await step.inputValue());
+  await page.getByRole('button', { name: 'Next frame' }).click();
+  await expect(step).toHaveValue(String(start + 1));
+  await page.getByRole('button', { name: 'Previous frame' }).click();
+  await expect(step).toHaveValue(String(start));
+  await page.getByRole('button', { name: 'Next gap' }).click();
+  await expect(page.locator('.t1-badge')).toHaveText('Lost');
+  await page.locator('.t1-metrics button').first().click();
+  await expect(page.locator('.t1-owner')).toHaveText('Possession #68');
+  await expect(step).toHaveValue('356');
+  await page.locator('.t1-person').last().click();
+  await expect(page.locator('.t1-readout h3')).toContainText('Track #');
+  await page.getByRole('button', { name: 'Clear player' }).click();
+  await page.getByRole('button', { name: 'Players', exact: true }).click();
+  await expect(page.locator('.t1-person')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Players', exact: true }).click();
+  await page.locator('.t1-metrics summary').click();
+  await expect(page.locator('.t1-metrics table')).toContainText('457');
+  await page.getByRole('searchbox').fill('team goal');
+  await page.locator('.t1-list button').click();
+  await expect(page.locator('.t1-figure')).toHaveText('74.20%');
+  await expect(page.locator('.t1-person').first()).toBeVisible();
+  await expect(step).toHaveValue('0');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.screenshot({ path: '../outputs/t1/mobile.png', fullPage: true });
+  expect(errors).toEqual([]);
+});
+
+test('every registered T1 clip has playable frames and an annotated download', async ({ page, request }) => {
+  const { clips } = await (await request.get('/api/cv/t1/catalog')).json();
+  expect(clips.length).toBeGreaterThanOrEqual(23);
+  await page.goto('/computer-vision');
+  for (const clip of clips) {
+    expect(clip.status, clip.id).toBe('ready');
+    await page.locator('#t1-' + clip.id).click();
+    const video = page.locator('video');
+    await expect(video).toHaveAttribute('src', '/api/cv/t1/' + clip.id + '/video.mp4');
+    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(2);
+    const target = Math.floor(clip.frames / 2);
+    await video.evaluate(
+      (v: HTMLVideoElement, time) => {
+        v.currentTime = time;
+      },
+      (target + 0.25) / clip.fps,
+    );
+    await expect(page.getByRole('slider')).toHaveValue(String(target));
+    await expect(page.locator('.t1-figure')).toHaveText(
+      clip.summary.coverage === null ? '—' : (clip.summary.coverage * 100).toFixed(2) + '%',
+    );
+    const link = await page.getByText('Annotated MP4').getAttribute('href');
+    const res = await request.get(link!, { headers: { Range: 'bytes=0-127' } });
+    expect(res.status()).toBe(206);
+    expect(res.headers()['content-disposition']).toContain(clip.id + '-T1.mp4');
+    expect((await res.body()).length).toBe(128);
+  }
+});
+
+test('enter the workspace, compare coverage and open the selected result', async ({ page }) => {
+  await page.goto('/');
+  await page
+    .getByRole('dialog')
+    .getByRole('link', { name: /Open Computer Vision/ })
+    .click({ timeout: 15000 });
+  await expect(page).toHaveURL(/computer-vision/);
+  await page.getByRole('button', { name: 'Compare clips' }).click();
+  await page.getByRole('combobox', { name: 'Source group' }).selectOption('Originals');
+  const rows = page.locator('.t1-table tbody tr');
+  await expect(rows).toHaveCount(4);
+  await page.getByRole('combobox', { name: 'Clip order' }).selectOption('lowest');
+  await expect(rows.first()).toContainText('Giroud');
+  await page.screenshot({ path: '../outputs/t1/compare.png' });
+  await rows.first().getByRole('button').click();
+  await expect(page).toHaveURL(/clip=giroud/);
+  await expect(page.locator('.t1-figure')).toHaveText('43.56%');
+  await page.getByRole('combobox', { name: 'Playback speed' }).selectOption('0.25');
+  await expect
+    .poll(() => page.locator('video').evaluate((v: HTMLVideoElement) => v.playbackRate))
+    .toEqual(0.25);
+  await page.getByRole('button', { name: 'Next reviewed miss' }).click();
+  await expect(page.locator('.t1-reference')).toHaveCount(1);
+  await expect(page.locator('.t1-checks')).toContainText('9 of 31');
+  await page.getByRole('button', { name: 'Clear all' }).click();
+  await expect(page.locator('.t1-reference')).toHaveCount(0);
+  await expect(page.locator('.t1-sight circle,.t1-person,.t1-sight polyline')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Candidates', exact: true }).click();
+  await page.getByRole('button', { name: 'Players', exact: true }).click();
+  await expect(page.locator('.t1-person').first()).toBeVisible();
+});
