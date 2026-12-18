@@ -108,3 +108,53 @@ The last column counts center matches among reviewed visible balls in eligible f
 All 32 Python tests, 189 frontend tests and three live browser tests passed. The production frontend build passed. Browser checks opened each of the 23 clips, sought to the middle frame, checked the displayed coverage and requested a byte range from each annotated MP4. The separate media verifier decoded all 46 videos.
 
 Of the reviewed visible balls on eligible frames, T1 located 320 of 356 on training examples, 23 of 33 on the preliminary M32 validation examples and 9 of 31 on protected Giroud footage. Giroud had 13 selections across those 31 frames, including four outside the center tolerance. Use **Next reviewed miss** there to inspect errors. The seven M33 clips still need continuous human references to evaluate accuracy on that footage.
+
+
+## Pitch homography · 2026-12-18
+
+[Open a fully mapped example](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_09_20_09_25). The map sits beside the video on desktop and below the controls on small screens. Expand it with the arrows, select a player in either view, and enable **Pitch lines** to check the estimated geometry against the video. The light area shows the camera footprint on a 105 × 68 m pitch. Green segments below the map mark frames with a transform. **Next mapped frame** skips gaps and wraps at the end. The downloadable MP4 retains the original T1 overlays. The map is interactive in the browser.
+
+The pitch is mapped on **6,174 of 7,827 eligible frames (78.88%)** across all 23 clips. The in-bounds projections include 74,689 player observations and 4,030 ball detections. These figures measure availability. Independent metre-level accuracy is unknown. The map projects player feet and ball centers onto the ground. Airborne balls, boxes cut off at the frame edge, occlusion and camera drift can all cause errors. No projection fills a missing detection.
+
+The four originals reuse frozen M8 camera matrices after source, clock and frame-file checks. The other 19 clips use the local TVCalib checkpoint on every twelfth preview frame and the final frame. Two initial camera poses are fitted to line and arc pixels with a projective correction for cropped broadcasts. The fit checks separate pixels from the same segmentation, consistency between starts and the visible footprint. Player-masked optical flow carries estimates for up to one second from each anchor. Missing motion support or conflicting forward and backward estimates leave gaps. No changes were made to the player, ball or possession results.
+
+### Reproduce the pitch view
+
+After publishing the T1 library, run these commands from the project root. The camera pass writes the optional pitch field into each local tracks.json. Existing previews, MP4 downloads, source annotations and frozen checkpoints are unchanged. Add `--clip test_match` for a single recording. The default device is CPU. The full run used Apple MPS for segmentation.
+
+```sh
+PYTHON="$HOME/Library/Caches/TactiqAI/backend-m17/bin/python"
+"$PYTHON" -m scripts.prepare_t1_pitch --device mps
+"$PYTHON" -m unittest tests.test_t1_pitch tests.test_cv_t1_library tests.test_cv_t1
+npm --prefix frontend run build
+npm --prefix frontend test -- --run
+(cd frontend && node_modules/.bin/playwright test --config playwright.t1.config.ts)
+```
+
+The build passed with a bundle-size warning. All 17 focused Python tests, 191 frontend tests and four live browser tests passed. Chrome opened and sought every clip and checked that a mapped frame showed selectable players. The interactive test also checked pitch lines, shared selection, filtered frames and the jump to the next mapping.
+
+| Clip | Mapped / gameplay | Coverage |
+| --- | ---: | ---: |
+| [test_match](http://127.0.0.1:5173/computer-vision?clip=test_match) | 269 / 538 | 50.00% |
+| [team_goal](http://127.0.0.1:5173/computer-vision?clip=team_goal) | 456 / 500 | 91.20% |
+| [giroud](http://127.0.0.1:5173/computer-vision?clip=giroud) | 442 / 450 | 98.22% |
+| [southampton](http://127.0.0.1:5173/computer-vision?clip=southampton) | 600 / 660 | 90.91% |
+| [m26_youtube_01_22_01_35](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_01_22_01_35) | 293 / 307 | 95.44% |
+| [m26_youtube_02_10_02_20](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_02_10_02_20) | 246 / 248 | 99.19% |
+| [m26_youtube_02_34_02_46](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_02_34_02_46) | 206 / 298 | 69.13% |
+| [m26_youtube_04_06_04_15](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_04_06_04_15) | 94 / 180 | 52.22% |
+| [m26_youtube_07_00_07_10](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_07_00_07_10) | 159 / 217 | 73.27% |
+| [m26_youtube_04_56_05_10](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_04_56_05_10) | 180 / 336 | 53.57% |
+| [m28_youtube_01_05_01_21](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_01_05_01_21) | 248 / 400 | 62.00% |
+| [m28_youtube_02_03_02_16](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_02_03_02_16) | 237 / 304 | 77.96% |
+| [m28_youtube_02_51_03_05](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_02_51_03_05) | 239 / 340 | 70.29% |
+| [m28_youtube_03_33_03_55](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_03_33_03_55) | 456 / 550 | 82.91% |
+| [m28_youtube_04_24_04_43](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_04_24_04_43) | 386 / 475 | 81.26% |
+| [m28_youtube_05_23_05_36](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_05_23_05_36) | 219 / 311 | 70.42% |
+| [youtube_aQds7_Drif0_07_28_07_40](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_07_28_07_40) | 262 / 300 | 87.33% |
+| [youtube_aQds7_Drif0_08_40_08_52](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_08_40_08_52) | 199 / 238 | 83.61% |
+| [youtube_aQds7_Drif0_09_20_09_25](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_09_20_09_25) | 125 / 125 | 100.00% |
+| [youtube_aQds7_Drif0_09_32_09_39](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_09_32_09_39) | 175 / 175 | 100.00% |
+| [youtube_aQds7_Drif0_10_31_10_41](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_10_31_10_41) | 250 / 250 | 100.00% |
+| [youtube_aQds7_Drif0_16_36_16_46](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_16_36_16_46) | 135 / 250 | 54.00% |
+| [youtube_aQds7_Drif0_19_20_19_35](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_19_20_19_35) | 298 / 375 | 79.47% |

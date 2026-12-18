@@ -66,6 +66,13 @@ test('every registered T1 clip has playable frames and an annotated download', a
     await expect(page.locator('.t1-figure')).toHaveText(
       clip.summary.coverage === null ? '—' : (clip.summary.coverage * 100).toFixed(2) + '%',
     );
+    const map = page.getByLabel('Pitch homography');
+    await expect(map).toHaveAttribute('data-frame', String(target));
+    if (await map.locator('.t1-map-gap').count()) {
+      await map.getByRole('button', { name: 'Next mapped frame' }).click();
+    }
+    await expect(map.locator('polygon')).toHaveCount(1);
+    await expect(map.getByRole('button', { name: /Select track/ }).first()).toBeVisible();
     const link = await page.getByText('Annotated MP4').getAttribute('href');
     const res = await request.get(link!, { headers: { Range: 'bytes=0-127' } });
     expect(res.status()).toBe(206);
@@ -104,4 +111,30 @@ test('enter the workspace, compare coverage and open the selected result', async
   await page.getByRole('button', { name: 'Candidates', exact: true }).click();
   await page.getByRole('button', { name: 'Players', exact: true }).click();
   await expect(page.locator('.t1-person').first()).toBeVisible();
+});
+
+test('pitch follows the video and shares player selection and overlay controls', async ({ page }) => {
+  await page.goto('/computer-vision?clip=youtube_aQds7_Drif0_09_20_09_25');
+  const map = page.getByLabel('Pitch homography');
+  await expect(map).toContainText('125 / 125 mapped');
+  await page.getByRole('button', { name: 'Expand pitch' }).click();
+  await page.getByRole('button', { name: 'Pitch lines' }).click();
+  await expect(page.locator('.t1-guides')).toBeVisible();
+  await page.getByRole('button', { name: 'Next frame' }).click();
+  await expect(map).toHaveAttribute('data-frame', '1');
+  const marker = map.getByRole('button', { name: /Select track/ }).last();
+  const id = (await marker.getAttribute('aria-label'))!.split(' ').at(-1);
+  await marker.click();
+  await expect(page.locator('.t1-readout h3')).toContainText('Track #' + id);
+  await expect(marker).toHaveAttribute('aria-pressed', 'true');
+  await page.screenshot({ path: '../outputs/t1/pitch-example.png' });
+  await page.getByRole('button', { name: 'Players', exact: true }).click();
+  await expect(map.getByRole('button', { name: /Select track/ })).toHaveCount(0);
+  await page.locator('#t1-test_match').click();
+  await expect(map).toContainText('269 / 538 mapped');
+  await page.getByRole('slider').fill('26');
+  await expect(map).toContainText('Filtered frame');
+  await expect(map.locator('polygon')).toHaveCount(0);
+  await map.getByRole('button', { name: 'Next mapped frame' }).click();
+  await expect(map.locator('polygon')).toHaveCount(1);
 });

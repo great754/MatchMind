@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { z } from 'zod';
 import { request } from './api';
+import { pitchSchema, PitchGuides, T1Pitch } from './T1Pitch';
 import './ComputerVision.css';
 
 const point = z.tuple([z.number(), z.number()]);
@@ -26,6 +27,7 @@ const candidate = z.object({ center: point, bbox: box, score: z.number() });
 const frame = z.object({
   frame: z.number(),
   eligible: z.boolean(),
+  pitch: pitchSchema.nullish(),
   grass: z.number(),
   pan: point,
   players: z.array(
@@ -245,6 +247,12 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
     [error, setError] = useState(false),
     [index, setIndex] = useState(0);
   const [player, setPlayer] = useState<number | null>(null);
+  const [large, setLarge] = useState(false);
+  const [guides, setGuides] = useState(false);
+  function selectPlayer(id: number) {
+    video.current?.pause();
+    setPlayer(id === player ? null : id);
+  }
   const [showRef, setShowRef] = useState(false);
   const [layers, setLayers] = useState({ Players: true, Ball: true, Trail: true, Candidates: false });
   const f = frames[index],
@@ -310,7 +318,7 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
   const playerFrames =
     player === null ? [] : frames.filter((row) => row.players.some((p) => p.id === player));
   return (
-    <div className="t1-work">
+    <div className={'t1-work' + (large ? ' t1-work-wide' : '')}>
       <div className="t1-view">
         <div
           ref={stage}
@@ -353,6 +361,7 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
                 onClick={toggle}
                 aria-label="Model predictions"
               >
+                {guides && f.pitch && <PitchGuides h={f.pitch.h} />}
                 {layers.Players &&
                   f.players.map((p) => {
                     const [x, y, w, h] = p.box,
@@ -365,8 +374,7 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
                         className="t1-person"
                         onClick={(e) => {
                           e.stopPropagation();
-                          video.current?.pause();
-                          setPlayer(p.id === player ? null : p.id);
+                          selectPlayer(p.id);
                         }}
                       >
                         <title>
@@ -560,8 +568,12 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
               {k}
             </button>
           ))}
+          <button aria-pressed={guides} onClick={() => setGuides(!guides)}>
+            Pitch lines
+          </button>
           <button
             onClick={() => {
+              setGuides(false);
               setShowRef(false);
               setLayers({ Players: false, Ball: false, Trail: false, Candidates: false });
             }}
@@ -641,7 +653,22 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
           )}
         </section>
       </div>
-      <MetricsPanel clip={clip} stats={stats} seek={seek} />
+      <div className="t1-side">
+        <T1Pitch
+          frames={frames}
+          index={index}
+          fps={clip.fps}
+          gameplay={stats.gameplay}
+          selected={player}
+          colors={colors}
+          layers={layers}
+          onSelect={selectPlayer}
+          seek={seek}
+          large={large}
+          onResize={() => setLarge(!large)}
+        />
+        <MetricsPanel clip={clip} stats={stats} seek={seek} />
+      </div>
     </div>
   );
 }
