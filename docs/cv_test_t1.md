@@ -4,6 +4,27 @@ Run on the local `test/t1` branch with the existing M32 fine-tuned checkpoint. N
 
 [Watch all 541 frames](../outputs/t1/tracking.mp4) · [Six annotated stills](../outputs/t1/inspection.jpg) · [Native frame data](../outputs/t1/tracks.json) · [Sparse label checks](../outputs/t1/development_check.json)
 
+## Short ball occlusions in the Computer Vision library
+
+Open [Test Match](http://127.0.0.1:5173/computer-vision?clip=test_match) and choose **Next estimate**. The dashed cyan ring shows a possible ball location. Green indicates a detector observation. Around 15.64 seconds, the tracker follows player 68 for one missed frame before detection resumes. The regenerated videos are local at `outputs/t1/library/<id>/tracking.mp4`.
+
+T1 fits motion relative to the same tracked player's feet using the most recent observations, adjusting for changes in player position and size. After confirmed possession it can estimate for up to 0.60 seconds. Consistent proximity alone allows up to 0.32 seconds. Ambiguous control, a fast release, loss of the player, a large motion jump or excluded footage can prevent or end a prediction. An incompatible detection immediately after a gap can veto the estimate offline. Estimates live in `ball_estimate` and never advance the 40-frame possession counter or feed back into detections.
+
+Across 23 clips, 5,370 of 7,827 gameplay frames had observed positions (68.61%). T1 added 132 estimates across 43 gaps in 16 clips, giving 5,502 frames with either kind of location (70.30%). Of those estimates, one followed confirmed possession and 131 followed close proximity. The remaining 2,325 frames have no position. Only three estimated frames had human references and two were within 1% of the image diagonal. This is insufficient to measure accuracy.
+
+For an internal motion check, we hid detections for 0.2 seconds at a time. The tracker supplied an estimate for the whole window in 51 of 663 cases. On those same 51 windows, median endpoint error relative to the withheld detector output was 0.76% of the diagonal following the player, 1.32% holding still and 2.26% using camera translation alone. This checks agreement with the detector on selected windows. Real occlusions and player ID switches still need continuous human verification.
+
+With the existing T1 library, run the following from the project root. The refresh regenerates local timelines and annotated videos. Verification covered 8,051 video frames. All 30 T1 Python tests, 191 frontend unit tests and five T1 browser tests passed.
+
+```sh
+python -m scripts.publish_t1_library --refresh-occlusions
+python -m scripts.verify_t1_library
+python -m scripts.check_t1_occlusions
+python -m unittest tests.test_t1_occlusion tests.test_t1_camera tests.test_t1_pitch tests.test_cv_t1_library tests.test_cv_t1
+npm --prefix frontend test -- --run
+(cd frontend && node_modules/.bin/playwright test --config playwright.t1.config.ts)
+```
+
 ## Measured output
 
 The Azure archive matched the M25 source receipt by ETag, byte count and SHA-256. The source is a square 1080×1080 broadcast crop at 24000/1001 FPS. There are 538 qualifying gameplay frames out of 541. All passed the HSV grass test (minimum 53.49%). Frames 26–28 failed the person count or size test. They remain marked EXCLUDED in the review video to retain source timing. They cannot supply detections, temporal context, player continuity or possession.

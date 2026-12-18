@@ -49,6 +49,28 @@ def verify(name, clip):
             ball not in f["candidates"] or ball["score"] < result["threshold"]
         ):
             raise ValueError(f"{name} unsupported observation {i}")
+        estimate = f.get("ball_estimate")
+        if estimate is not None:
+            anchor = estimate["anchor"]
+            x, y = estimate["center"]
+            if (
+                ball
+                or not f["eligible"]
+                or not 0 <= anchor < i
+                or not frames[anchor]["ball"]
+                or not 0 <= x < clip["width"]
+                or not 0 <= y < clip["height"]
+                or f["owner"] is not None
+                or not any(
+                    p["id"] == estimate["player_id"] and p["team"] != "Referee"
+                    for p in f["players"]
+                )
+                or any(
+                    r["ball"] or not r["eligible"] for r in frames[anchor + 1 : i + 1]
+                )
+            ):
+                raise ValueError(f"{name} invalid ball estimate at {i}")
+            counts["estimated"] += 1
         counts.update(
             frames=1,
             gameplay=int(f["eligible"]),
@@ -72,7 +94,9 @@ def verify(name, clip):
         last = ident
         if f["owner"] != (ident if streak >= 40 else None) or f["streak"] != streak:
             raise ValueError(f"{name} inconsistent proximity at {i}")
-    if any(summary[k] != v for k, v in counts.items()):
+    if counts["estimated"] != summary.get("estimated", 0) or any(
+        summary[k] != v for k, v in counts.items()
+    ):
         raise ValueError(f"{name} summary mismatch")
     counts.update(
         kalman_observed=summary["kalman_observed"],

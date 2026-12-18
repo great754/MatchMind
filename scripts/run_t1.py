@@ -20,6 +20,7 @@ from scripts.prepare_t1 import (
     source_file,
 )
 from src.vision.t1 import Players, Possession, associate
+from src.vision.t1_occlusion import infer
 from src.vision.temporal26.tracking import BallTrack
 
 
@@ -93,7 +94,7 @@ def analyze(data, preset, clip=CLIP):
         possession_frames=sum(f["owner"] is not None for f in frames),
         longest_streak=max(f["streak"] for f in frames),
     )
-    return json_value(
+    result = json_value(
         dict(
             summary=stats,
             frames=frames,
@@ -103,6 +104,8 @@ def analyze(data, preset, clip=CLIP):
             threshold=0.15,
         )
     )
+    infer(result, clip)
+    return result
 
 
 COLORS = {
@@ -180,11 +183,31 @@ def paint(image, frame, trail):
                 cv2.LINE_AA,
             )
     state = "EXCLUDED" if not frame["eligible"] else ("OBSERVED" if ball else "LOST")
+    estimate = frame.get("ball_estimate")
+    if estimate and not ball:
+        state = "INFERRED"
+        point = tuple(map(round, estimate["center"]))
+        radius = round(estimate["radius_px"])
+        for angle in range(0, 360, 45):
+            cv2.ellipse(
+                image,
+                point,
+                (radius, radius),
+                0,
+                angle,
+                angle + 27,
+                (255, 214, 70),
+                2,
+                cv2.LINE_AA,
+            )
+        cv2.circle(image, point, 3, (255, 214, 70), -1, cv2.LINE_AA)
     owner = (
         f"Possession #{frame['owner']}"
         if frame["owner"]
         else f"Proximity {frame['streak']}/40"
     )
+    if estimate and not ball:
+        owner = f"Near #{estimate['player_id']}"
     title = f"T1    Frame {frame['frame']:03d}    {state}    {owner}"
     scale = min(1.0, image.shape[1] / 1080)
     cv2.rectangle(

@@ -20,6 +20,7 @@ type Frame = {
   players: { id: number; foot: Point; team: string }[];
   owner: number | null;
   ball: { center: Point } | null;
+  ball_estimate?: { center: Point; player_id: number };
 };
 
 export function project(frame: Frame, [u, v]: Point): Point | null {
@@ -181,6 +182,7 @@ export function T1Pitch({
   });
   const chosen = players.find((p) => p.id === selected);
   const ball = layers.Ball && ballPoint(f);
+  const inferred = !f.ball && f.ball_estimate && project(f, f.ball_estimate.center);
   return (
     <section className="t1-map" aria-label="Pitch homography" data-frame={index}>
       <header>
@@ -258,6 +260,16 @@ export function T1Pitch({
                 )}
               </g>
             ))}
+          {layers.Ball && inferred && (
+            <g
+              className="t1-pitch-inferred"
+              transform={'translate(' + inferred.join(' ') + ')'}
+              pointerEvents="none"
+            >
+              <circle r="2.6" fill="#113a53a0" stroke="#69dcff" strokeWidth=".65" strokeDasharray="1.2 .65" />
+              <circle r=".8" fill="#69dcff" />
+            </g>
+          )}
           {ball && (
             <g transform={`translate(${ball.join(' ')})`} pointerEvents="none">
               <circle r="2.35" fill="none" stroke="#a2ff53" strokeWidth=".55" />
@@ -336,7 +348,13 @@ export function T1Pitch({
           : pitch
             ? players.length +
               ' players · ' +
-              (!f.ball ? 'No ball detection' : ballPoint(f) ? 'Ball projected' : 'Ball off map')
+              (inferred
+                ? 'Inferred near #' + f.ball_estimate?.player_id
+                : !f.ball
+                  ? 'No ball detection'
+                  : ballPoint(f)
+                    ? 'Ball projected'
+                    : 'Ball off map')
             : 'Positions hidden for this frame'}
       </p>
       <p className="t1-note">

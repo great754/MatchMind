@@ -13,6 +13,7 @@ import cv2
 
 from scripts.prepare_t1_library import LIBRARY, ROOT, atomic, clips
 from scripts.run_t1 import analyze, export
+from src.vision.t1_occlusion import infer
 from scripts.train_cv_m32_expanded import load_rows, split_rows
 
 
@@ -172,6 +173,11 @@ def publish(name, clip, refs, split):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--refresh-occlusions",
+        action="store_true",
+        help="Recompute ball estimates and render existing clips without replacing pitch mappings or references",
+    )
+    parser.add_argument(
         "--watch",
         action="store_true",
         help="Wait for detection workers to finish each clip",
@@ -189,7 +195,11 @@ def main():
     args = parser.parse_args()
     if args.refresh_checks and args.without_references:
         parser.error("Refreshing human checks requires local labels")
-    refs, provenance = ({}, {}) if args.without_references else references()
+    if args.refresh_occlusions and (args.refresh_checks or args.watch):
+        parser.error("Refresh occlusions separately from review labels or detection")
+    refs, provenance = (
+        ({}, {}) if args.without_references or args.refresh_occlusions else references()
+    )
     failed = []
     pending = clips()
     while pending:
@@ -198,18 +208,35 @@ def main():
             root = LIBRARY / name
             split = provenance.get(name, "M32 training")
             if (root / "ready.json").is_file():
-                if args.refresh_checks:
+                if args.refresh_checks or args.refresh_occlusions:
                     result = json.loads((root / "tracks.json").read_text())
                     if result["source_sha256"] != clip["sha256"]:
                         raise ValueError("T1 source changed")
-                    diagnostics(result, refs.get(name, []), split, clip)
+                    if args.refresh_occlusions:
+                        preview = root / "video.mp4"
+                        check_movie(preview, clip)
+                        if len(result["frames"]) != clip["frames"] or any(
+                            f["frame"] != i for i, f in enumerate(result["frames"])
+                        ):
+                            raise ValueError("Invalid T1 frame sequence")
+                        infer(result, clip)
+                        export(preview, result, root, clip)
+                        check_movie(root / "tracking.mp4", clip)
+                        print(
+                            name,
+                            result["summary"]["estimated"],
+                            "estimated frames",
+                            flush=True,
+                        )
+                    else:
+                        diagnostics(result, refs.get(name, []), split, clip)
                     atomic(root / "tracks.json", result)
                     atomic(
                         root / "ready.json",
                         dict(source_sha256=clip["sha256"], summary=result["summary"]),
                     )
                 continue
-            if args.refresh_checks:
+            if args.refresh_checks or args.refresh_occlusions:
                 continue
             try:
                 if not publish(name, clip, refs.get(name, []), split):

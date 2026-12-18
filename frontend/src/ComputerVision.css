@@ -863,3 +863,10 @@ main.t1 {
 .t1-map .t1-motion {
   color: #ffd7ab;
 }
+.t1-badge[data-state='Inferred'],
+.t1 .t1-inference-note strong {
+  color: #69dcff;
+}
+.t1 .t1-inference-note {
+  padding-top: 12px;
+}

@@ -154,3 +154,30 @@ test('pitch follows the video and shares player selection and overlay controls',
   await map.getByRole('button', { name: 'Next mapped frame' }).click();
   await expect(map.locator('polygon')).toHaveCount(1);
 });
+
+test('inferred ball follows the player and clears when the detector reacquires it', async ({ page }) => {
+  await page.goto('/computer-vision?clip=test_match');
+  const badge = page.locator('.t1-badge');
+  await page.getByRole('button', { name: 'Next estimate' }).click();
+  await expect(badge).toContainText('Inferred');
+  await expect(page.locator('.t1-inferred')).toBeVisible();
+  await expect(page.locator('.t1-pitch-inferred')).toBeVisible();
+  await page.getByRole('button', { name: 'Ball', exact: true }).click();
+  await expect(page.locator('.t1-inferred,.t1-pitch-inferred')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Ball', exact: true }).click();
+  await page.getByRole('slider').fill('374');
+  await expect(page.locator('.t1-owner')).toHaveText('Possession #68');
+  await page.getByRole('button', { name: 'Next frame' }).click();
+  await expect(badge).toHaveText('Inferred · Near #68');
+  await expect(page.locator('.t1-owner')).toHaveCount(0);
+  await expect(page.locator('.t1-pitch-inferred')).toHaveCount(0);
+  await expect(page.locator('.t1-inference-note')).toContainText('held possession');
+  await expect(page.locator('.t1-figure')).toHaveText('84.94%');
+  await page.screenshot({ path: '../outputs/t1/inferred-ball.png' });
+  await page.getByRole('button', { name: 'Next frame' }).click();
+  await expect(badge).toContainText('Observed');
+  await expect(page.locator('.t1-inferred')).toHaveCount(0);
+  await page.locator('#t1-giroud').click();
+  await expect(page.locator('.t1-figure')).toHaveText('43.56%');
+  await expect(page.getByRole('button', { name: 'Next estimate' })).toHaveCount(0);
+});

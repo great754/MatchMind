@@ -34,6 +34,16 @@ const frame = z.object({
     z.object({ id: z.number(), team: z.string(), box, foot: point, residual_px_s: point.nullable() }),
   ),
   ball: candidate.nullable(),
+  ball_estimate: z
+    .object({
+      center: point,
+      radius_px: z.number().positive(),
+      player_id: z.number(),
+      basis: z.enum(['possession', 'proximity']),
+      support: z.number(),
+      anchor: z.number(),
+    })
+    .optional(),
   candidates: z.array(candidate),
   reference: z.object({ box: box.nullable(), matched: z.boolean() }).optional(),
   nearest: z.number().nullable(),
@@ -44,6 +54,7 @@ const summary = z.object({
   filtered_frames: z.array(z.number()),
   gameplay: z.number(),
   observed: z.number(),
+  estimated: z.number().optional(),
   coverage: z.number().nullable(),
   kalman_observed: z.number(),
   boxes: z.number(),
@@ -106,7 +117,8 @@ const label = (clip: Clip) =>
     ? clip.id.replaceAll('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase())
     : clip.id.slice(-11).replace(/(\d\d)_(\d\d)_(\d\d)_(\d\d)/, '$1:$2 – $3:$4');
 const source = (c: Clip) => (c.group === 'Originals' ? 'Original' : c.group);
-const state = (f: Frame) => (!f.eligible ? 'Filtered' : f.ball ? 'Observed' : 'Lost');
+const state = (f: Frame) =>
+  !f.eligible ? 'Filtered' : f.ball ? 'Observed' : f.ball_estimate ? 'Inferred' : 'Lost';
 
 function path(frames: Frame[], index: number, fps: number) {
   const points: string[] = [];
@@ -135,7 +147,7 @@ function MetricsPanel({ clip, stats, seek }: { clip: Clip; stats: Metrics; seek:
   return (
     <aside className="t1-metrics">
       <section>
-        <h3>Ball coverage</h3>
+        <h3>Observed ball coverage</h3>
         <strong className="t1-figure">{pct(stats.coverage)}</strong>
         <p>
           {stats.observed} of {stats.gameplay} gameplay frames
@@ -146,15 +158,20 @@ function MetricsPanel({ clip, stats, seek }: { clip: Clip; stats: Metrics; seek:
         <dl>
           <dt>Kalman baseline</dt>
           <dd>{ratio(stats.kalman_observed, stats.gameplay)}</dd>
-          <dt>Frames lost</dt>
-          <dd>{stats.gameplay - stats.observed}</dd>
+          <dt>Inferred frames</dt>
+          <dd>{stats.estimated ?? 0}</dd>
+          <dt>Including estimates</dt>
+          <dd>{ratio(stats.observed + (stats.estimated ?? 0), stats.gameplay)}</dd>
+          <dt>Still lost</dt>
+          <dd>{stats.gameplay - stats.observed - (stats.estimated ?? 0)}</dd>
           <dt>Filtered out</dt>
           <dd>
             {clip.frames - stats.gameplay} / {clip.frames}
           </dd>
         </dl>
         <p className="t1-note">
-          Coverage counts selected detections. A box can still be on the wrong object.
+          Dashed blue rings mark estimates near a tracked player. Only detections count toward observed
+          coverage.
         </p>
       </section>
       <section>
@@ -180,7 +197,7 @@ function MetricsPanel({ clip, stats, seek }: { clip: Clip; stats: Metrics; seek:
         </p>
       </section>
       <section>
-        <h3>Longest ball gaps</h3>
+        <h3>Longest detection gaps</h3>
         {!gaps.length && <p>{stats.gameplay ? 'No gaps in gameplay' : 'No qualifying gameplay'}</p>}
         {gaps.slice(0, 3).map(([a, b]) => (
           <button key={a} className="t1-jump" onClick={() => seek(a)}>
@@ -257,6 +274,7 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
   const [layers, setLayers] = useState({ Players: true, Ball: true, Trail: true, Candidates: false });
   const f = frames[index],
     ball = f.ball,
+    estimate = ball ? undefined : f.ball_estimate,
     who = f.players.find((p) => p.id === player);
   const trail = layers.Trail && layers.Ball ? path(frames, index, clip.fps) : '';
   const scale = Math.max(0.62, clip.height / 1080);
@@ -314,7 +332,10 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
     setLayers((l) => ({ ...l, Ball: true }));
     seek(target.frame);
   }
-  const nextGap = stats.gaps.find(([start]) => start > index) ?? stats.gaps[0];
+  const lost = frames.filter((row, i) => state(row) === 'Lost' && (!i || state(frames[i - 1]) !== 'Lost'));
+  const inferred = frames.filter((row) => row.ball_estimate?.anchor === row.frame - 1);
+  const nextEstimate = inferred.find((row) => row.frame > index) ?? inferred[0];
+  const nextGap = lost.find((row) => row.frame > index) ?? lost[0];
   const playerFrames =
     player === null ? [] : frames.filter((row) => row.players.some((p) => p.id === player));
   return (
@@ -456,6 +477,28 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
                     ))}
                   </g>
                 )}
+                {layers.Ball && estimate && (
+                  <g
+                    className="t1-inferred"
+                    pointerEvents="none"
+                    transform={'translate(' + estimate.center.join(' ') + ')'}
+                  >
+                    <circle
+                      r={estimate.radius_px + 4 * scale}
+                      stroke="#081b28"
+                      strokeWidth={5 * scale}
+                      fill="#5bdcff33"
+                    />
+                    <circle
+                      r={estimate.radius_px + 4 * scale}
+                      stroke="#69dcff"
+                      strokeWidth={3 * scale}
+                      strokeDasharray={6 * scale + ' ' + 4 * scale}
+                      fill="none"
+                    />
+                    <circle r={3 * scale} fill="#69dcff" stroke="#081b28" strokeWidth={scale} />
+                  </g>
+                )}
                 {showRef && f.reference?.box && (
                   <rect
                     className="t1-reference"
@@ -473,7 +516,7 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
             <div className="t1-badge" data-state={state(f)}>
               <i />
               {state(f)}
-              {ball ? ' · ' + ball.score.toFixed(2) : ''}
+              {ball ? ' · ' + ball.score.toFixed(2) : estimate ? ' · Near #' + estimate.player_id : ''}
             </div>
             {f.owner !== null && <div className="t1-owner">Possession #{f.owner}</div>}
             {error && <p role="alert">Playback failed. Try the annotated MP4.</p>}
@@ -488,6 +531,11 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
                 {stats.gaps.map(([a, b]) => (
                   <rect key={a} x={a} width={b - a + 1} height="1" fill="#e9a058" />
                 ))}
+                {frames
+                  .filter((row) => row.ball_estimate)
+                  .map((row) => (
+                    <rect key={row.frame} x={row.frame} width="1" height="1" fill="#69dcff" />
+                  ))}
                 {stats.spells.map(([a, b]) => (
                   <rect key={a} x={a} width={b - a + 1} height="1" fill="#86baff" />
                 ))}
@@ -546,14 +594,24 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
           </div>
         </div>
         <div className="t1-legend">
-          {['Observed', 'Lost', 'Filtered', 'Possession'].map((name, i) => (
+          {['Observed', 'Inferred', 'Lost', 'Filtered', 'Possession'].map((name, i) => (
             <span key={name}>
-              <i style={{ background: ['#92dc9e', '#e9a058', '#515b69', '#86baff'][i] }} />
+              <i style={{ background: ['#92dc9e', '#69dcff', '#e9a058', '#515b69', '#86baff'][i] }} />
               {name}
             </span>
           ))}
+          {nextEstimate && (
+            <button
+              onClick={() => {
+                setLayers((old) => ({ ...old, Ball: true }));
+                seek(nextEstimate.frame);
+              }}
+            >
+              Next estimate <ChevronRight size={14} />
+            </button>
+          )}
           {nextGap && (
-            <button onClick={() => seek(nextGap[0])}>
+            <button onClick={() => seek(nextGap.frame)}>
               Next gap <ChevronRight size={14} />
             </button>
           )}
@@ -581,6 +639,15 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
             Clear all
           </button>
         </div>
+        {estimate && (
+          <p className="t1-inference-note">
+            <strong>Ball inferred near #{estimate.player_id}</strong> ·{' '}
+            {((index - estimate.anchor) / clip.fps).toFixed(2)}s since detection.{' '}
+            {estimate.basis === 'possession'
+              ? 'This track held possession before the gap.'
+              : 'The ball followed this player for ' + estimate.support + ' observed frames.'}
+          </p>
+        )}
         {stats.references && reviewed.length > 0 && (
           <section className="t1-checks">
             <h3>
@@ -763,6 +830,8 @@ function Compare({ clips, choose, close }: { clips: Clip[]; choose: (c: Clip) =>
                 'T1',
                 'Kalman',
                 'Observed / eligible',
+                'Inferred',
+                'With estimates',
                 'Filtered',
                 'Boxes',
                 'Track IDs',
@@ -788,13 +857,15 @@ function Compare({ clips, choose, close }: { clips: Clip[]; choose: (c: Clip) =>
                     <td>
                       {c.summary.observed} / {c.summary.gameplay}
                     </td>
+                    <td>{c.summary.estimated ?? 0}</td>
+                    <td>{ratio(c.summary.observed + (c.summary.estimated ?? 0), c.summary.gameplay)}</td>
                     <td>{c.frames - c.summary.gameplay}</td>
                     <td>{c.summary.boxes.toLocaleString()}</td>
                     <td>{c.summary.tracks}</td>
                     <td>{c.summary.spells.length}</td>
                   </>
                 ) : (
-                  <td colSpan={7}>{c.status}</td>
+                  <td colSpan={9}>{c.status}</td>
                 )}
               </tr>
             ))}
