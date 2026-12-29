@@ -63,6 +63,11 @@ class IntentAndQueryPlanner:
                  'Set review=true only when the user explicitly asks for possible/uncertain/candidate plays or review; candidates are never confirmed events. '
                  'Clarification may ask a short question but must contain no football facts or measurements.')
                 payload={'question':q,'resolved_players':local.players,'roster':roster or [],'match_context':match_context or {},'previous_plan':previous.get('plan') if previous else None,'fallback_hint':local.model_dump(),'capabilities':['recorded goals/shots/crosses/tackles/headers/carries','qualified pass/reception/interception estimates','player statistics/heatmap/pass map','sustained metric sprint estimates','recorded score','source video clips with buildup']}
+                if (match_context or {}).get("source") == "t1":
+                    instruction += (" This is experimental T1 video tracking. Keep the selected track for every request. "
+                                    "The display number is a clip-local track, never a jersey. Interpret goal requests as possible finishes. "
+                                    "Use player_profile for appearance and time in control, and answer for current possession or detector coverage.")
+                    payload["capabilities"] = match_context["capabilities"]
                 if chosen=='gemini':
                     raw=client.client.generate_structured(instruction,payload,AssistantPlan.model_json_schema());selected=AssistantPlan.model_validate_json(raw)
                 else:

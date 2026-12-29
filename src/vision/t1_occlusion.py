@@ -7,7 +7,12 @@ from statistics import median
 
 def _player(row, track):
     return next(
-        (p for p in row["players"] if p["id"] == track and p["team"] != "Referee"), None
+        (
+            p
+            for p in row["players"]
+            if p["id"] == track and p.get("shirt", p["team"]) != "Referee"
+        ),
+        None,
     )
 
 
@@ -67,7 +72,7 @@ def predict_gap(frames, start, clip):
         return
     track, offset, velocity, support = control
     anchor = frames[start - 1]
-    owner = anchor["owner"] == track
+    owner = anchor.get("proximity_support", anchor["owner"]) == track
     # Use the full possession decision for a longer horizon. Shorter evidence
     # supports only a provisional ball location, never a change to possession.
     limit = int(fps * (0.6 if owner else 0.32))

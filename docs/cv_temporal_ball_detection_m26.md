@@ -1,6 +1,6 @@
 # M26 — CourtVision temporal ball-detection adaptation
 
-Date: 2026-11-28. Status: **research infrastructure implemented; real cross-match experiment blocked by labelled-data coverage.** This milestone does not change serving, canonical analytics, possession, passes, GSR alignment, Azure artifacts, or the promoted detector.
+Status updated: 2026-11-29. Status: **six Azure CV recording units verified and run end-to-end; one M27 development-only optimization epoch completed, while real cross-match evaluation remains blocked by labelled-data coverage.** This milestone does not change serving, canonical analytics, possession, passes, GSR alignment, Azure artifacts, or the promoted detector.
 
 ## CourtVision audit and boundary
 
@@ -37,7 +37,7 @@ The M26 model definition was smoke-run locally with a zero input: `1×15×96×16
 | Giroud rows in M26 fitting | 0 |
 | Cross-match split / A–E experiment | Blocked |
 
-M26 requires at least three independently original-match groups for whole-match train, development, and sealed test. Consequently, no real M26 training, configuration A–E comparison, localization/track metric table, qualitative output, pass comparison, model selection, deployment, or promotion has been claimed. The earlier M25 same-match candidate remains historical development-only evidence, not an M26 result.
+M26 requires at least three independently original-match groups for whole-match train, development, and sealed test. After the explicit M27 request, one non-evaluated CPU development epoch optimized the architecture on 220 eligible human rows at 96×160 (mean training loss 0.203766); its local checkpoint is ignored and unregistered. It has no validation/test metric, baseline comparison, configuration A–E comparison, localization/track metric table, qualitative output, pass comparison, model selection, deployment, or promotion. The earlier M25 same-match candidate remains historical development-only evidence, not an M26 result.
 
 ## Verified Azure YouTube evaluation clips
 

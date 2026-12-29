@@ -1,0 +1,63 @@
+{
+  "schema_version": "cv-m28-youtube-source-registry-v1",
+  "role": "six distinct permitted CV recording units for M28 human review; not independent matches, labels, fitting, serving, or promotion",
+  "source_video_id": "ZOlPfrLRV4A",
+  "match_group": "youtube_zolpfrlrv4a_unverified",
+  "match_identity_confirmed": false,
+  "recordings": [
+    {
+      "recording_id": "m28_youtube_01_05_01_21",
+      "start_seconds": 65,
+      "end_seconds": 81,
+      "frames": 400,
+      "fps": 25.0,
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "recording_id": "m28_youtube_02_03_02_16",
+      "start_seconds": 123,
+      "end_seconds": 136,
+      "frames": 325,
+      "fps": 25.0,
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "recording_id": "m28_youtube_02_51_03_05",
+      "start_seconds": 171,
+      "end_seconds": 185,
+      "frames": 350,
+      "fps": 25.0,
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "recording_id": "m28_youtube_03_33_03_55",
+      "start_seconds": 213,
+      "end_seconds": 235,
+      "frames": 550,
+      "fps": 25.0,
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "recording_id": "m28_youtube_04_24_04_43",
+      "start_seconds": 264,
+      "end_seconds": 283,
+      "frames": 475,
+      "fps": 25.0,
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "recording_id": "m28_youtube_05_23_05_36",
+      "start_seconds": 323,
+      "end_seconds": 336,
+      "frames": 325,
+      "fps": 25.0,
+      "width": 1920,
+      "height": 1080
+    }
+  ]
+}

@@ -1,12 +1,449 @@
-# T1 · test_match ball coverage and possession
+# T1 · Computer Vision tracking, teams and possession
+
+## Clean-source transfer analysis · 29 December 2026
+
+[Watch the passage at 8 minutes](http://127.0.0.1:5173/computer-vision?clip=tottenham_arsenal_long&t=480). Choose **Completed passes**, then either team. Select a time to inspect the release and reception. Ask uses the same events and player sightings. Unknown attempts prevent a reliable completion percentage.
+
+The old long-match input was the diagnostic MP4 from `run_full_cv`. That file already contained detector boxes and tracking circles. The viewer now uses the verified original Azure video and overlays a single analysis. The frozen M32 peak file was produced on the original video. T1 reuses those peaks, the earlier player boxes and camera fits. No detector training or changes to SoccerTrack were involved.
+
+| Measure | Previous unified run | Clean-source run |
+| --- | ---: | ---: |
+| Gameplay frames | 86,722 | 86,722 |
+| Primary and recovered ball positions before contact filtering | 42,990 | 54,394 |
+| Coverage without estimates | 49.57% | 62.72% |
+| Coverage including inferred positions | 70.88% | 76.15% |
+| Direct player control | 230.52 s | 373.22 s |
+| Estimated completed passes | 54 | 129 |
+| Completions across processing boundaries | 0 | 3 |
+| Track fragments | 6,053 | 5,854 |
+| Frames with a pitch fit | 83,783 | 83,783 |
+
+T1 links candidates after camera motion compensation. It enables fluorescent colour evidence only when at least 60% of 12 or more strong in-play detector peaks agree with it. This passed in 81 of 87 windows. The detector supplied 39,815 selected positions and optical recovery supplied 14,579. Interpolations and forecasts are separate. They cannot establish possession or a transfer. The combined total is coverage, not a measure of correct localization.
+
+Shared context on either side of each page allows transfers to cross storage boundaries. A reception belongs to exactly one page. A short transfer must show distinct players and ball proximity at both ends. A brief ID change can be corrected between consistent sightings of a single player when no competing box is nearby. This changed 3,976 frames. Camera cuts and prolonged occlusion still fragment players.
+
+**Review evidence.** A visual spot check of short transfers found dribbles and a loose-ball challenge counted as passes at frames 22,801, 37,900 and 145,732. The final checks reject those examples. The sequence around 8 minutes still contains a partly hidden short transfer near frame 23,960 without enough measured flight to count it. Replaying possession on the 23 frozen short timelines retained 55 completions and two interceptions. Southampton and Team Goal retained nine completions each. Only two of seven source-reviewed passes matched both timestamps within 0.25 seconds before and after. The short replay checks transfer logic only. It does not validate the colour scan on other matches. Long-match pass accuracy and the identity of players across cuts remain unverified. Independent continuous annotations across broadcasts are needed to measure generalization.
+
+Team A had 69 estimated completions and 185.62 seconds of control. Team B had 60 and 187.60 seconds. One transfer was classified as intercepted. Of the 129 completions, 102 lacked a previous completion with both endpoints within 15 frames. The new run also dropped or retimed some previous events. The absolute count change cannot establish precision or recall.
+
+**Shot limitations.** A strict colour check left two shots and rejected visible airborne finishes. Allowing a sustained image trajectory into the goal mouth retained eight shot candidates including six possible goals. The corner delivery at frame 19,198 is excluded. The shooter is unresolved at 19,342 and 140,243 where the proposed kit conflicted with the goalkeeper. Replays can still duplicate events. Requiring evidence in at least 60% of the frames for a sustained airborne exception removed a false shot at 69,889 where the ball was still being carried. Do not read these totals as a score.
+
+**Verification.** 110 Python tests, 15 Chrome tests and the frontend build passed. The API returned ready with 16 recordings, and the match video served a byte range with HTTP 206. The builder verified unique IDs per frame and direct control at both transfer endpoints.
+
+**Reproduction.** Run from the project root in the existing CV environment with Azure read access. Keep the frozen `unified` pages and `outputs/full_cv/tottenham_arsenal_long/frames.jsonl`. The first two commands resume cached work. The builder refuses to overwrite a completed directory. Use `--name comparison_run` for a separate replay. Only the directory named `fusion` is served.
+
+```sh
+python -m scripts.t1_clean_scan
+python -m scripts.t1_match_visual
+python -m scripts.t1_rebuild_match
+python -m scripts.check_t1_fusion
+python -m unittest tests/test*t1*.py tests/test_unified_match.py
+npm --prefix frontend run build
+cd frontend
+node node_modules/@playwright/test/cli.js test --config playwright.t1.config.ts --reporter=line
+```
+
+## Previous unified Tottenham v Arsenal viewer · 29 December 2026
+
+[Watch the original recording](http://127.0.0.1:5173/computer-vision?clip=tottenham_arsenal_long&t=480). The original video clock covers all 154,954 frames. The API serves nearby overlay pages on demand. Ask uses the match-wide event and sighting index. Select a box or pitch marker to restrict answers to one linked track.
+
+Run `python -m scripts.unify_t1_match` once after the enhanced run. The builder requires all 87 enhanced exports and publishes to a new `unified` directory. It preserves the source files and refuses to overwrite an existing populated export. The viewer hides the old annotated download because it carries earlier tracking IDs.
+
+Across adjacent frames T1 checks team, goalkeeper role, height and foot position and declines competing matches. It joined 423 tracks across processing boundaries. The remaining 6,053 IDs represent fragments. Tracking after camera cuts, kit attribution and event accuracy need independent review. Events crossing processing boundaries can still be missed. Only 230.52 seconds had assigned control. The 54 completions and 19 shot candidates are estimates.
+
+Checked all 87 pages for frame alignment, unique IDs per frame, sighting totals and pass senders. The build, 15 Chrome tests and 56 targeted Python tests passed.
+
+## Historical section analysis · 28 December 2026
+
+[Open 07:50.60–08:20.60](http://127.0.0.1:5173/computer-vision?clip=tottenham_arsenal_long&section=tottenham_arsenal_long_023530). Select a pass, click a player and ask for stats. Chrome verified those interactions. This first section had 1,489 mapped frames out of 1,500, with 273 estimated fits, one estimated completion and 245 frames of direct control. These counts measure model output. Accuracy needs independent review.
+
+The full source remains available under **Full match · tracking only**. The analysis menu contains all 87 published gameplay sections. Of 154,954 source frames, 86,722 passed the gameplay filter. The completed run reuses cached detections and runs pitch calibration, camera motion, kit assignment, identity recovery, trajectory recovery, possession, transfers and shot analysis. The enhanced M32 scan completed for all 87 sections. The section index reports 87 of 87 ready.
+
+Sections last up to 30 seconds. Boundaries prefer filtered frames. Team letters, player IDs and Ask answers are local to each section. A pass crossing a boundary may be missed. The totals cover published sections only. Adjacent sections can play in sequence when no player is selected. Match time follows the source video. The annotated download inside the analysis panel covers the selected section.
+
+From the project root on the Mac, check progress or resume a stopped job with the existing CV runtime. Keep the laptop plugged in and open. The lock prevents duplicate workers. A low disk guard stops the job below 3 GB free. Check the log for failed sections and rerun to retry them.
+
+```sh
+tail -f outputs/t1/library/tottenham_arsenal_long/analytics.log
+caffeinate -i "$HOME/Library/Caches/TactiqAI/backend-m17/bin/python" -u -m scripts.analyze_t1_match >> outputs/t1/library/tottenham_arsenal_long/analytics.log 2>&1
+```
+
+## Ask TactiqAI and ball recovery · 28 December 2026
+
+Open [Southampton at 20.43 s](http://127.0.0.1:5173/computer-vision?clip=southampton&t=20.43). Select **#16** on the pitch or in the video. Ask **Show their shots** below the controls to watch the build-up and finish. Select another player to change focus, or **Clear focus** to ask about the team or clip. The viewer shows one answer at a time. Jumps between release and reception or shot and finish keep the selected player.
+
+The authorized `POST /cv/t1/{recording}/assistant` route checks the export, source hash, current frame and track. The existing SoccerTrack question planner interprets requests. T1 resolves the answer and replay frames from that clip's evidence. Questions about completed passes, receptions, interceptions, direct control, shots, possible goals and ball coverage work across the 23 short clips. Track IDs are anonymous and local to a clip. Events are model estimates. Local interpretation is the default. Cloud interpretation under **Assistant settings** was not exercised.
+
+### Measured change
+
+| Measure | Previous export | Current export |
+|---|---:|---:|
+| Giroud detector boxes before contact filtering | 247/450 (54.89%) | 317/450 (70.44%) |
+| Giroud positions including estimates | 277/450 (61.56%) | 389/450 (86.44%) |
+| Giroud selected centers matching reviewed visible balls | 11/31 | 25/31 |
+| Short-clip detector boxes before contact filtering | 6,269/7,827 (80.09%) | 6,398/7,827 (81.74%) |
+| Short-clip positions including estimates | 7,068/7,827 (90.30%) | 7,270/7,827 (92.88%) |
+| Short-clip boxes selected after contact filtering | 6,102 | 6,249 |
+| Reviewed visible balls matched after selection | 372/420 (88.57%) | 387/420 (92.14%) |
+| Correct selections among detections on reviewed frames | 372/388 (95.88%) | 387/403 (96.03%) |
+
+T1 ran the frozen M32 detector on 1,275 three-frame windows at 1920×1080, targeting losses of approximately 0.45 seconds or longer within a camera shot. It compared candidates across scans, checked their shape and motion relative to the pitch, and rejected stationary marks and likely shoes. Of 129 additional detections across seven clips, 75 came directly from the new scan. Detector coverage held steady on the other 16. No labels entered inference. The same weights and 98,317 player boxes were retained.
+
+Inspect [Giroud frame 320](http://127.0.0.1:5173/computer-vision?clip=giroud&t=12.8) with human boxes enabled. The high-resolution scan recovered the center. The predicted box is smaller than the reference. This check measures center distance within 1% of the image diagonal. It cannot establish box overlap or continuous tracking quality. The 437 sparse reviewed frames mix development, training and validation sources. Giroud remained excluded from training and was used for development checks.
+
+Of 33 visible misses, 17 lacked a nearby candidate in any saved scan. The other 16 had a nearby candidate that the selection process missed. All six Giroud misses lacked a matching candidate, at zero-based frames [191–194](http://127.0.0.1:5173/computer-vision?clip=giroud&t=7.64), [240](http://127.0.0.1:5173/computer-vision?clip=giroud&t=9.6) and [432](http://127.0.0.1:5173/computer-vision?clip=giroud&t=17.28). Two of those frames had a selection in the wrong place. Prioritize small-ball candidate recall there and evaluate on independent sequences.
+
+The refreshed library has 55 completed passes, two interceptions, 22 shots, 21 possible goals and 2,501 direct-control frames. Each is an estimate. Southampton and Team Goal still show nine Team B passes and zero interceptions apiece. The [long match](http://127.0.0.1:5173/computer-vision?clip=tottenham_arsenal_long&t=480) has a separate verified timeline covering 154,954 frames and 1,298,297 player boxes. Its 7,825 tracks include fragments. Ask supports sightings and ball coverage there. Pitch maps and event statistics are unavailable for that export.
+
+### Reproduce the ball and assistant checks
+
+Use the existing CV Python environment with the prepared clips, previews, detector weights and camera caches. The report alone reads saved tracks without regenerating videos.
+
+```sh
+python -m scripts.rescan_t1_ball --wide
+python -m scripts.publish_t1_library --refresh-ball
+python -m scripts.verify_t1_library
+python -m scripts.verify_t1_library --ball-report
+python -m unittest tests.test_t1_continuity tests.test_t1_teams tests.test_t1_temporal tests.test_t1_occlusion tests.test_t1_camera tests.test_t1_pitch tests.test_cv_t1_library tests.test_cv_t1 tests.test_analytics tests.test_t1_multiview tests.test_t1_ask tests.test_assistant_m18
+```
+
+For a completed long export with its original source and both MP4s, `python -m scripts.prepare_t1_long --refresh-summary` verifies the export and indexes sightings without repeating inference. Run `scripts/start_backend_m23.sh` and, from a separate terminal in `frontend`, `npm run dev`. With the app running, use these checks from `frontend`.
+
+```sh
+npm run build
+npm test -- --maxWorkers=3
+node node_modules/@playwright/test/cli.js test --config playwright.t1.config.ts --reporter=line
+```
+
+All 23 short exports verified. Local player queries succeeded for all 23 through the frontend proxy. The browser also returned long-match sightings at 8:00. Python passed 173 checks with one optional source-video skip. All 191 frontend unit tests and 14 Chrome tests passed. The build succeeded with a main bundle warning above 500 kB. The original Azure-backed recording list matched before and after the backend restart.
+
+## Earlier possession, transfers and finishing run · 28 December 2026
+
+Open [Southampton](http://127.0.0.1:5173/computer-vision?clip=southampton&t=20.43) or [Team Goal](http://127.0.0.1:5173/computer-vision?clip=team_goal&t=19.09). In **Clip stats**, select a pass to see its release, then use the video badge to see the reception. Select **Shot candidate** to see the release and **Finish** to see the end of the flight. The gold outline follows the estimated posts. The gold diamond is an image-space flight hypothesis and can disagree with the ball detector. Select a player for their individual totals.
+
+Both clips match the supplied counts of nine passes by Team B and zero interceptions. The final Southampton transfer runs from frame 584 to 612. B16 receives the pass and the shot candidate runs from 612 to 623. Team Goal ends with B22 to B21 at 459–477 and a shot candidate from 477 to 485. Times and frame indices are local to the extracted clips. The team letters and numbers are anonymous.
+
+### What changed across the 23 short clips
+
+| Measure | Saved 27 December run | Refreshed |
+|---|---:|---:|
+| Estimated completed passes | 28 | 52 |
+| Estimated interceptions | 21 | 2 |
+| Shot candidates | 12 | 22 |
+| Clips with a shot candidate | 10 | 22 |
+| Shot candidates with a shooter assigned | 3 | 20 |
+| Frames credited to a player in control | 2,561 | 2,437 |
+| Team A/B control frames without a numbered slot | 35 | 10 |
+| Linked player returns | 32 | 35 |
+| Internal player tracks across clips | 1,046 | 1,043 |
+
+These are output counts. Matching two user-provided counts does not establish event accuracy. Team Goal and Southampton were used for development. The other clips lack complete event-level references. The new visual check flagged 21 possible goals. It cannot establish goal-line depth, distinguish every cross from a shot or reliably resolve saves. [09:32–09:39](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_09_32_09_39&t=6.96) cuts off with the attacker still approaching goal. No shot or goal was awarded there. In [05:23–05:36](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_05_23_05_36&t=12.2), T1 detects a shot but the video ends before the ball reaches the line. The [08:40–08:52 clip](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_08_40_08_52) shows a cutback and a later shot. T1 now counts only the later attempt.
+
+- **Control and passes.** T1 combines mapped SoccerTrack-style control with camera-adjusted ball movement and player-height-scaled foot contacts. It checks whether the ball separated from both players, handles one-touch redirects and tests motion across short occlusions. Seven completed passes used a touch reception. The event buttons show the observed frame count and longest gap. Some long passes have substantial gaps. For instance, the first Southampton pass has observations on 35 of 63 frames. Inferred points cannot establish contact. A likely player appears in amber and confirmed control in green. The viewer clears the owner during flight.
+- **Interceptions.** Require reliable team evidence, a controlled departure, sustained control by the opponent and a distinct flight through open space. A challenge, split kit identity or momentary deflection is insufficient. The two remaining candidates are frames 261–297 of M28 03:33–03:55 and frames 219–268 of M33 19:20–19:35. This conservative rule can miss quick interceptions.
+- **Shot evidence.** The offline pass checks pairs of posts and a crossbar over nearby frames. It links moving brightness peaks and selected detector boxes in a camera-stabilized view. It can also test sparse optical evidence following a measured kick or use a measured pitch approach when posts are obscured. It rejects duplicate attempts, competing control and pass overlap. Only a path reaching the estimated mouth in the image can flag a possible goal. Predictions never enter the detector reference checks.
+- **Following the finish.** When a shot disappears against the net or advertising, T1 looks for a moving white or yellow object aligned with the incoming path in at least three frames. It compensates for camera movement and stops at cuts or another event. For an attempt identified on the pitch, a second post fit can also corroborate a ball already observed inside the goal mouth. The extra checks raised possible goals from 14 to 21 and rejected one cutback. See [Giroud at frame 434](http://127.0.0.1:5173/computer-vision?clip=giroud&t=17.36). The extra points appear only in the shot overlay. They do not create possession.
+- **Penalty marks.** The filter requires a discontinuous jump or recurring lock and a stable multi-frame cluster near the mapped penalty spot. It protects continuous arrivals, departures and restarts. It excluded 59 frames across two clips, including [this sequence at 14 s](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_01_05_01_21&t=14). This depends on a usable camera fit.
+- **Player identity.** A second matching pass predicts forward and backward from the last known feet, accounting for camera movement and the movement of nearby players. It rejects close ties, overlapping identities, cuts and incompatible kits or appearances. The 11 slots per side give priority to supported participants. A label such as A~24 is a temporary track with a distinct selection target. There are still 5,804 unnumbered Team A/B boxes, down from 5,842. No real-world identity or shirt number is implied.
+
+For all 52 pass estimates, the displayed carrier agreed with the recorded sender and receiver on the two endpoint frames. No carrier was shown during any of the 22 shot flights or on the 59 filtered mark frames. These checks establish consistency between the displayed state and the event records.
+
+The run preserved all 98,317 measured player boxes, raw and recovered detector outputs, and pitch maps. The original detector and recovery pipeline returned 6,269 boxes across 7,827 eligible frames. The contact filter selected 6,102 boxes, including 272 alternatives. On 437 eligible frames with mixed development labels, 372 of 420 visible balls matched within 1% of the image diagonal after selection, compared with 369 before selection. Both returned 388 boxes on that sample. These are ball-center checks only. During simulated 0.4 s player gaps, 5,443 of 5,590 were reconstructed with median foot error of 0.0484 player heights. Real crossing errors require player identity labels.
+
+### Current per-clip estimates after ball recovery
+
+| Open clip | A passes | B passes | Interceptions | Shots | Possible goals | Mark frames excluded |
+|---|---:|---:|---:|---:|---:|---:|
+| [test_match](http://127.0.0.1:5173/computer-vision?clip=test_match) | 6 | 0 | 0 | 1 | 1 | 0 |
+| [team_goal](http://127.0.0.1:5173/computer-vision?clip=team_goal) | 0 | 9 | 0 | 1 | 1 | 0 |
+| [giroud](http://127.0.0.1:5173/computer-vision?clip=giroud) | 2 | 0 | 0 | 1 | 1 | 0 |
+| [southampton](http://127.0.0.1:5173/computer-vision?clip=southampton) | 0 | 9 | 0 | 1 | 1 | 0 |
+| [m26_youtube_01_22_01_35](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_01_22_01_35) | 0 | 4 | 0 | 1 | 1 | 0 |
+| [m26_youtube_02_10_02_20](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_02_10_02_20) | 0 | 1 | 0 | 1 | 1 | 0 |
+| [m26_youtube_02_34_02_46](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_02_34_02_46) | 0 | 1 | 0 | 1 | 1 | 0 |
+| [m26_youtube_04_06_04_15](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_04_06_04_15) | 0 | 0 | 0 | 1 | 1 | 0 |
+| [m26_youtube_07_00_07_10](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_07_00_07_10) | 3 | 0 | 0 | 1 | 1 | 0 |
+| [m26_youtube_04_56_05_10](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_04_56_05_10) | 2 | 0 | 0 | 1 | 1 | 0 |
+| [m28_youtube_01_05_01_21](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_01_05_01_21) | 2 | 0 | 0 | 1 | 1 | 37 |
+| [m28_youtube_02_03_02_16](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_02_03_02_16) | 0 | 0 | 0 | 1 | 1 | 0 |
+| [m28_youtube_02_51_03_05](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_02_51_03_05) | 0 | 0 | 0 | 1 | 1 | 0 |
+| [m28_youtube_03_33_03_55](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_03_33_03_55) | 1 | 1 | 1 | 1 | 1 | 0 |
+| [m28_youtube_04_24_04_43](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_04_24_04_43) | 3 | 0 | 0 | 1 | 1 | 22 |
+| [m28_youtube_05_23_05_36](http://127.0.0.1:5173/computer-vision?clip=m28_youtube_05_23_05_36) | 0 | 0 | 0 | 1 | 0 | 0 |
+| [youtube_aQds7_Drif0_07_28_07_40](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_07_28_07_40) | 0 | 3 | 0 | 1 | 1 | 0 |
+| [youtube_aQds7_Drif0_08_40_08_52](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_08_40_08_52) | 1 | 0 | 0 | 1 | 1 | 0 |
+| [youtube_aQds7_Drif0_09_20_09_25](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_09_20_09_25) | 0 | 1 | 0 | 1 | 1 | 0 |
+| [youtube_aQds7_Drif0_09_32_09_39](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_09_32_09_39) | 0 | 1 | 0 | 0 | 0 | 0 |
+| [youtube_aQds7_Drif0_10_31_10_41](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_10_31_10_41) | 0 | 3 | 0 | 1 | 1 | 0 |
+| [youtube_aQds7_Drif0_16_36_16_46](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_16_36_16_46) | 0 | 0 | 0 | 1 | 1 | 0 |
+| [youtube_aQds7_Drif0_19_20_19_35](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_19_20_19_35) | 2 | 0 | 1 | 1 | 1 | 0 |
+
+### Reproduce
+
+From the repository root with the existing CV Python environment, FFmpeg, local previews, camera caches and T1 tracks available, run the following commands.
+
+```sh
+python -m scripts.publish_t1_library --refresh-possession
+python -m scripts.verify_t1_library
+python -m scripts.check_t1_continuity
+python -m unittest tests.test_t1_continuity tests.test_t1_teams tests.test_t1_temporal tests.test_t1_occlusion tests.test_t1_camera tests.test_t1_pitch tests.test_cv_t1_library tests.test_cv_t1 tests.test_analytics tests.test_t1_multiview
+cd frontend
+npm run build
+npm test -- --run --maxWorkers=3
+node node_modules/@playwright/test/cli.js test --config playwright.t1.config.ts
+```
+
+The browser suite uses the local app on port 5173. T1 serves each clip's timeline and annotated video from `outputs/t1/library/<clip>/tracks.json` and `tracking.mp4`. The catalog reads the refreshed `ready.json`. There were no uploads, weight changes or changes to pre-annotated SoccerTrack analytics. The separate Tottenham recording was excluded from the short-clip results. Its older summary has since been replaced with the verified player timeline.
+
+Python passed 125 tests. The optional SoccerTrack alignment test skipped because its local video was absent. The frontend build, 191 unit tests and 13 Chrome checks passed, including seeking and HTTP range downloads on all 23 short clips. Ruff passed on the edited Python modules. The build retains a warning about a JavaScript chunk above 500 kB.
+
+The next useful check is an independent review of release and receipt frames, saved shots, crosses and challenged recoveries, including negative examples. The diagnostic counts above should not be used as accuracy scores.
+
+
+## T1 multi-view ball search and tracking · 27 December 2026
+
+All 23 short Computer Vision clips were reprocessed locally. Both the timeline and annotated MP4 were regenerated. This run kept the frozen M32 fine-tuned detector inside T1 and used the existing player detections. It did not retrain weights, run Gemini, change SoccerTrack analytics or process the separate long match.
+
+### Where to look
+
+- [Test Match at 19.2 s](http://127.0.0.1:5173/computer-vision?clip=test_match&t=19.2) — click A1, then step through frame index 469. A dashed ring marks the inferred foot position on the video and pitch. **Go to next sighting** returns to the observed box at 470. Frame indices here are zero-based.
+- [Giroud at 5.08 s](http://127.0.0.1:5173/computer-vision?clip=giroud&t=5.08) — the reverse pass recovered the ball at 127. Use the detection checks to compare it with the human box.
+- [Southampton at 7.58 s](http://127.0.0.1:5173/computer-vision?clip=southampton&t=7.58) — inspect the new estimated pass from 227 to 259. The detector has boxes in 26 of 33 frames. The longest gap is five frames, about 0.17 s at 29.97 fps.
+- [Camera refit at 0.96 s](http://127.0.0.1:5173/computer-vision?clip=m26_youtube_04_06_04_15&t=0.96) — enable **Pitch lines** to check the fit. The formerly unmapped run from 8 to 40 now has three direct landmark fits and motion support.
+
+### Measured changes
+
+The comparison uses the same 8,051 frames, including 7,827 gameplay frames. Coverage describes output availability. Detection accuracy requires a reference.
+
+| Metric | Previous T1 | Updated T1 |
+|---|---:|---:|
+| Original detector selections | 5,370 | 5,370 |
+| Recovered detector boxes | 784 | 899 |
+| With a detector box | 6,154 (78.63%) | 6,269 (80.09%) |
+| Inferred ball only | 844 | 799 |
+| Any ball position | 6,998 (89.41%) | 7,068 (90.30%) |
+| Ball lost | 829 | 759 |
+| Pitch mapped | 7,740 (98.89%) | 7,813 (99.82%) |
+| Estimated camera poses within mapped frames | 1,585 | 1,651 |
+| Motion-adjusted map changes over 3 m | 10 | 0 |
+| Marking residual over 2.5 m | 12 of 484 | 9 of 489 |
+| Player detection boxes | 98,317 | 98,317 |
+| Player positions estimated separately | 0 | 2,807 |
+| Team boxes with a roster number | 81,445 of 87,246 | 81,404 of 87,246 |
+| Controlled frames | 2,503 | 2,561 |
+| Completed / intercepted transfer estimates | 27 / 22 | 28 / 21 |
+| Shot candidates | 12 | 12 |
+
+**Ball search.** The M32 model ran on Apple MPS over 2,417 mirrored reverse-time windows and 2,307 local zoom windows. The zoom uses a half-width, half-height native crop at the same location across three frames. Search centres use nearby original detections and pan. The reverse pass maps detections back to native coordinates. Both searches check the shot boundary, motion corridor, nearby kit, pitch bounds and compact bright image support. The viewer identifies 83 extra boxes from zoom and 32 from reverse inference. A sparse velocity fit can tolerate two missing observations if at least four additional points fit tightly and primary support exists. Estimates cannot seed new detections. Offline search uses future frames.
+
+**Human checks.** Of 437 sparse gameplay references, 420 have visible balls. Correct centres within 1% of the native image diagonal increased from 367 to 369, with 388 detections after the change. The two additional matches were Giroud 127 and Southampton 247. Across all recoveries 17 of 21 reviewed frames matched. Across estimates only 9 of 19 matched. Giroud still has just 11 of 31 visible references matched and 173 gameplay frames without a position. These mixed development samples include previously used footage and give limited evidence about unseen matches.
+
+**Pitch.** Eight additional direct fits passed multiple camera starts, held-out marking pixels, projection agreement and field checks. Longer stretches of missing optical flow require agreement from both directions and tracked players supporting the pan. The smoother reprojects a field grid through measured camera steps, pins landmark frames and preserves marking support. It adjusted 166 poses. Across 7,658 comparable adjacent pairs, no median projection change at detected feet exceeded 3 m after allowing for optical motion. A smooth map can still be displaced. Fourteen frames remain unmapped, nine in Southampton and five in M28 03:33–03:55. On simulated half-second camera outages the median disagreement with the existing fit was 0.243 m over 432 paired windows. The one-second result was 0.301 m over 160 windows. These checks share camera data with the pipeline.
+
+**Players.** The recovery step compares forward and backward foot motion in metres when pitch and appearance support it. Two new returns were linked and two former links were declined. The totals remain 32 predicted returns, 210 linked fragments and 1,046 internal tracks. The viewer still assigns at most 11 numbers per team per short clip. It displays the selected player's estimated foot position for supported gaps of up to 0.96 s. Estimated feet are excluded from detections, team voting and possession. When hiding 0.4 s of boxes on continuous tracks, 5,443 of 5,590 gaps received a bridge. Median error on these reconstructions was 0.0484 player heights, compared with 0.2066 holding the last foot still and 0.2590 applying pan alone. This measures reconstruction against withheld tracker boxes on known IDs. Identity-switch accuracy is unmeasured.
+
+**Passes.** A transfer requires observed endpoints, separation from the previous player, ball travel and a supported reception. A single longer obstruction requires independently consistent ball motion on both sides. An interception at M28 02:51–03:05 frames 224–238 was rejected by the separation check. The player and ball estimates provide context only. Event totals have no continuous human verification. Prioritize manual review of the long Giroud losses, crossing identities and changed transfer endpoints before adjusting thresholds.
+
+### Reproduce from the local caches
+
+Use the prepared short-clip library, native previews, frozen weights, camera caches and existing forward scans. The second-scale command reuses its cache. Per-clip results live under `outputs/t1/library/<clip>/` in `tracks.json`, `tracking.mp4` and `ready.json`. Candidate caches are `ball-rescan.json`, `ball-reverse.json` and `ball-local.json`.
+
+```sh
+PYTHON="$HOME/Library/Caches/TactiqAI/backend-m17/bin/python"
+"$PYTHON" -m scripts.rescan_t1_ball
+"$PYTHON" -m scripts.rescan_t1_ball --reverse
+"$PYTHON" -m scripts.rescan_t1_ball --local
+"$PYTHON" -m scripts.publish_t1_library --refresh-occlusions
+"$PYTHON" -m scripts.verify_t1_library
+"$PYTHON" -m scripts.check_t1_continuity
+"$PYTHON" -m scripts.check_t1_camera
+"$PYTHON" -m scripts.check_t1_occlusions
+"$PYTHON" -m unittest tests.test_t1_continuity tests.test_t1_teams tests.test_t1_temporal tests.test_t1_occlusion tests.test_t1_camera tests.test_t1_pitch tests.test_cv_t1_library tests.test_cv_t1 tests.test_analytics tests.test_t1_multiview
+cd frontend
+npm run build
+npm test -- --run --maxWorkers=3
+node node_modules/@playwright/test/cli.js test --config playwright.t1.config.ts
+```
+
+The verifier decoded 8,051 frames in each video set and replayed possession. Recomputing all 23 cached timelines reproduced the same JSON values. The targeted Python suite passed 113 tests and skipped one optional local source-video check. The frontend built, 191 frontend tests and 10 Chrome tests passed, and Ruff passed on the edited Python files. The browser tests use the local API and Vite servers.
+
+## Recovering missing players and limiting roster numbers · 23 December 2026
+
+[Follow #1 in Test Match](http://127.0.0.1:5173/computer-vision?clip=test_match&t=19.2). Select A1, then use **Rejoined after 1 missed frame** to replay the return. Source tracks 39 and 102 are linked across missing frame 469. The selection stays active while the player is out of view. [Watch #19 in Team Goal](http://127.0.0.1:5173/computer-vision?clip=team_goal&t=4.8). After the defender crosses the ball carrier, T1 reconnects the runner at frame 131. This removes the false pass at frames 124–138. Indices are zero-based.
+
+The offline pass compares unmatched starts only with earlier paths that ended at least one missing frame ago. It estimates motion from several pan-corrected positions on each side, checks team, player height and appearance, and rejects close alternatives. A gap longer than one second requires appearance and pitch support. The maximum interval between measurements is three seconds. T1 inserts no boxes during the gap. Existing crossing repair and fragment linking still run.
+
+The short-clip roster reserves #1–11 for Team A and #12–22 for Team B. Longer paths with sustained kit evidence take priority. Numbers are fixed within each processed clip and do not identify real shirt numbers. The video, pitch, player selection, possession, passes and MP4 use the same mapping. A question mark means an unassigned track. Other people remain separate. The original detector key is `source_id`, the linked track key is `id`, and `roster_number` is nullable. Event keys refer to tracks and the viewer resolves them through `summary.roster`. Earlier reports use internal track numbers.
+
+| Verified result | Test Match | All 23 short clips |
+|---|---:|---:|
+| Internal tracks before → after | 88 → 85 | 1,078 → 1,046 |
+| Additional predicted returns | 3 | 32 |
+| Team-classified boxes with a roster number | 3,479 / 3,861 | 81,445 / 87,246 (93.35%) |
+| Roster numbers | 22 | 13–22 per clip |
+
+All 98,317 source boxes, primary and recovered ball detections and pitch maps were preserved. Completed passes changed from 28 to 27. The roster limit does not prove there were 22 unique people. Unresolved returns may still fragment a player, and similar teammates can be confused. Continuous identity accuracy remains unmeasured. The separate full-match ball run was excluded.
+
+Rebuild from cached T1 tracks with `"$PYTHON" -m scripts.publish_t1_library --refresh-stats`, then run `"$PYTHON" -m scripts.verify_t1_library` using the runtime below. Both video sets decoded for all 8,051 frames each. Checks covered unique roster numbers, kit consistency, actual gaps and possession replay. Python passed 103 tests with one skip. All 191 frontend tests and nine Chrome tests passed. The build passed with a bundle-size warning.
+
+## Same-team crossings, ball recovery and pitch coverage · 23 December 2026
+
+[Watch the Giroud crossing from 15.9 s](http://127.0.0.1:5173/computer-vision?clip=giroud&t=15.9) at 0.25× speed. In zero-based frame 398, #38 is left of #63. At frame 425, #38 is to the right. The old paths exchanged people as a box disappeared. The revised tracker follows the runners through one visually inspected crossing around frame 410. It leaves missing detections empty. The numbers are anonymous clip IDs and can be reassigned when paths are rebuilt.
+
+| 23 short clips · 7,827 gameplay frames | Before | After |
+|---|---:|---:|
+| Original M32 selections | 5,370 | 5,370 |
+| Recovered detector boxes | 759 | 784 |
+| Ball coverage with detector boxes | 78.31% | 78.63% |
+| Additional inferred positions | 763 | 844 |
+| Coverage including estimates | 88.05% | 89.41% |
+| Ball still lost | 935 | 829 |
+| Mapped pitch frames | 7,593 (97.01%) | 7,740 (98.89%) |
+
+**Identity.** For teammates close together or missing briefly, T1 compares their relative foot motion on separated frames up to 0.48 seconds before and after the encounter. Relative positions cancel shared pan. A switch requires both motion fits to prefer it. Clear differences in appearance that support the existing IDs veto a change. Competing changes in a crowd are left unresolved. The library retained all 98,317 source boxes and original tracker IDs, with 178 fragment links and one new same-team correction. There is no continuous identity reference for a library-wide switch rate.
+
+**Ball.** The second check searches a narrow path between image measurements at the two existing detector scales. Extra weak peaks need compact bright image evidence. Shape, local grass, shirt and pitch checks reduce confusion with socks, numbers and flags seen during inspection. The check favors white and yellow balls and can reject blurred or airborne balls. The tracker uses field motion for interpolation and can project a stable reacquisition backward up to 0.16 seconds. These 73 backward estimates are labelled in the viewer. Estimates cannot create direct possession. Control was assigned on 2,503 frames, with 28 completed and 22 intercepted transfers.
+
+**Pitch.** When camera paths disagree, T1 checks painted lines and arcs against both projections. It accepts a clear winner with nearby, consistent support. All previous mapped frames were preserved. Of 7,740 maps, 1,585 are estimates. [Inspect the 19:20–19:35 clip at 7.44 seconds](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_19_20_19_35&t=7.44). Its 57 missing frames now have estimates. Across the library, 87 frames still lack a camera fit.
+
+**Checks and limits.** A second processing pass reproduced the 23 timelines. The verifier decoded both sets of 8,051 frames and replayed possession. Of the existing sparse checks, 15 of 19 recovered boxes and 10 of 20 estimates were within 1% of the image diagonal of a human centre. None of the 25 extra detector boxes had a human reference. These clips informed development. Coverage alone cannot establish accuracy. Continuous review of occlusions, crowded crossings and pitch alignment is still needed. The full-match ball-only job and SoccerTrack data are separate.
+
+The Python suite passed 101 tests with one skip. All 191 frontend tests passed with three workers after a timeout on the first run. Eight Chrome tests passed. The frontend build passed with a bundle-size warning. Run from the project root with the local previews, camera caches and candidate files present.
+
+```sh
+PYTHON="$HOME/Library/Caches/TactiqAI/backend-m17/bin/python"
+"$PYTHON" -m scripts.publish_t1_library --refresh-occlusions
+"$PYTHON" -m scripts.verify_t1_library
+"$PYTHON" -m scripts.check_t1_camera
+"$PYTHON" -m scripts.check_t1_occlusions
+"$PYTHON" -m unittest tests.test_t1_continuity tests.test_t1_teams tests.test_t1_temporal tests.test_t1_occlusion tests.test_t1_camera tests.test_t1_pitch tests.test_cv_t1_library tests.test_cv_t1 tests.test_analytics
+npm --prefix frontend run build
+npm --prefix frontend test -- --run --maxWorkers=3
+(cd frontend && node_modules/.bin/playwright test --config playwright.t1.config.ts)
+```
+
+## Earlier T1 runs
 
 Run on the local `test/t1` branch with the existing M32 fine-tuned checkpoint. No training, cloud writes, Gemini calls or changes to the serving pipeline.
 
 [Watch all 541 frames](../outputs/t1/tracking.mp4) · [Six annotated stills](../outputs/t1/inspection.jpg) · [Native frame data](../outputs/t1/tracks.json) · [Sparse label checks](../outputs/t1/development_check.json)
 
-## Short ball occlusions in the Computer Vision library
+## Teams and SoccerTrack possession · 19 December 2026
 
-Open [Test Match](http://127.0.0.1:5173/computer-vision?clip=test_match) and choose **Next estimate**. The dashed cyan ring shows a possible ball location. Green indicates a detector observation. Around 15.64 seconds, the tracker follows player 68 for one missed frame before detection resumes. The regenerated videos are local at `outputs/t1/library/<id>/tracking.mp4`.
+[Open the 14-second example](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_19_20_19_35&t=14). In source frame 350, displayed as frame 351, the five detected claret outfield players are A3, A27, A40, A43 and A44. The five detected white outfield players are B6, B7, B8, B36 and B47. The blue goalkeeper and black-clad official are both marked Other. Some people at the edge or on the ground have no box. The result covers existing player detections only.
+
+The previous nine-frame shirt vote classified two of these claret shirts as white and two as unknown. The new offline pass samples separated views, masks grass, skips overlapping torsos and combines LAB color distributions, HSV histograms and shorts. It learns two recurring kit groups per clip. Coral and blue identify the two groups in the video, pitch map and annotated download. The small swatches in the key show estimated shirt colors. A and B are local to each clip. Other marks a distinct kit and Unknown denotes weak or conflicting evidence. Neither is assigned to a side. Five consistent views within a second on each side of a persistent kit change allow the tracker to separate the evidence and leave a crossing unresolved. The displayed IDs can still switch people.
+
+Across 23 clips the pass assigned 46,006 boxes to Team A and 41,240 to Team B. It left 9,713 as Other and 1,358 as Unknown. There were 42 track IDs with sustained kit changes. These counts describe assignments. The visual check and browser regression on the example do not establish accuracy across matches.
+
+### Player continuity, individual possession and passes · 19 December 2026
+
+[Watch #13 pass to #22](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_19_20_19_35&t=5.2). Click the event in **Clip stats** to seek to release. Click the badge at the bottom of the video to switch between release and reception. Select a player in the video or pitch to see seconds on the ball, passes completed, attempts and receptions. **Next possession** jumps to the next control spell.
+
+| All 23 short clips | Prior T1 | Refreshed T1 |
+|---|---:|---:|
+| Clip-local IDs | 1,205 | 1,078 |
+| IDs lasting three observations or fewer | 278 | 245 |
+| IDs assigned both team kits | 42 | 0 |
+| Gameplay frames with direct control | 1,117 / 7,827 (14.3%) | 2,450 / 7,827 (31.3%) |
+| Clips with direct control | 21 | 22 |
+| Detected completed passes | 6 | 28 |
+| Clips with a completion | 6 | 14 |
+| Opposing receptions | 1 | 22 |
+| Shot candidates | 18 | 12 |
+
+These are event counts and coverage. They do not measure correctness. The shot detector still requires independent flight, so assigning more frames to control also changes the shot count. The 23 clips lack continuous human identity, possession and pass labels. Long absences, same-kit crossings, bad camera fits and missed ball detections can still cause errors. The M26 04:06–04:15 clip has no assigned control.
+
+**Player IDs.** T1 keeps the original tracker number in `source_id`. The offline pass separates conflicting kit runs and large jumps, aligns the boundaries of reciprocal kit swaps, then links non-overlapping fragments with a global assignment. It checks forward and backward motion after pan correction, kit, size, appearance and competing assignments. It joined 178 fragments. The program enforces unique IDs per frame and prevents a path from having both team labels. These checks cannot detect a swap between two teammates. A new ID is possible when the gap exceeds 1.6 seconds or the match is ambiguous.
+
+- In the 19:20–19:35 example, #12 stays on Team A and #14 on Team B at frames 24 and 200. The ambiguous kit frames at the crossing stay unclassified. [At 14 s](http://127.0.0.1:5173/computer-vision?clip=youtube_aQds7_Drif0_19_20_19_35&t=14), #44 has control. [Browser capture](../outputs/t1/team-separation.png).
+- In [Test Match](http://127.0.0.1:5173/computer-vision?clip=test_match&t=3.4), the red number 10 had source IDs 18, 32 and 39 over frames 81–87. Correcting the spurious pan and linking those detections keeps the displayed ID at #39 and removes a false pass.
+
+**Control.** T1 checks for the same closest player in three of four frames using the distance to the feet scaled by player height, separation from other players, relative motion and nearby primary detector support. This offline check credits the supported frames of a short run. It provided 2,076 frames. The existing five-frame pitch-based check provided 374 more. The video and pitch show control in green. Amber suggests a candidate or inferred owner. Inferred ball locations and the prior controller retained in the historical attribution field cannot add control time. Possession percentages divide assigned control time between teams. The example has 4.04 seconds for A and 1.00 second for B.
+
+**Passing.** A pass attempt starts with control and requires independent, measured ball travel to a different player. The system checks the camera-adjusted path and can use pitch travel for foreshortened passes. Sustained reception or a close touch with a measured slowdown or redirection can qualify. A teammate completes the pass and an opponent intercepts it. A brief touch without sustained control requires an uninterrupted five-frame ball window. Three provisional single-touch events showed unreliable boot detections or gaps on inspection. The final run accepted no isolated touches. The one-touch branch has synthetic test coverage only. Of 50 detected attempts, 28 reached teammates and 22 reached opponents. Pass share uses only completions. The #13 to #22 example spans frame indices 130–144, or 5.20–5.76 s. The model cannot establish the passer's intent.
+
+**Verification.** All 23 annotated downloads and timelines were regenerated. The verifier decoded 8,051 frames per set of videos and checked player IDs, control and transfer endpoints. Repeating identity assignment and possession produced identical timeline data. All 98,317 player boxes retained their source IDs. The ball observations, recovery boxes, pitch fits and reference labels were unchanged. The Python suite passed 91 tests and skipped one optional local SoccerTrack source check. All 191 frontend tests and seven Chrome tests passed. The build passed with the existing bundle-size warning.
+
+Run these commands from the repository root to refresh stats and overlays from cached, mapped tracks. Use `--refresh-teams` instead of `--refresh-stats` to relearn the kit groups too.
+
+```sh
+PYTHON="$HOME/Library/Caches/TactiqAI/backend-m17/bin/python"
+"$PYTHON" -m scripts.publish_t1_library --refresh-stats
+"$PYTHON" -m scripts.verify_t1_library
+"$PYTHON" -m unittest tests.test_t1_continuity tests.test_t1_teams tests.test_t1_temporal tests.test_t1_occlusion tests.test_t1_camera tests.test_t1_pitch tests.test_cv_t1_library tests.test_cv_t1 tests.test_analytics
+npm --prefix frontend run build
+npm --prefix frontend test -- --run
+(cd frontend && node_modules/.bin/playwright test --config playwright.t1.config.ts)
+```
+
+## Ball and pitch coverage · 19 December 2026
+
+[Open Computer Vision](http://127.0.0.1:5173/computer-vision?clip=test_match). **Next recovery** jumps to an image-supported detection recovered from a gap. **Next estimate** jumps to an inferred location. Green marks original detections, yellow marks recoveries and a dashed cyan ring marks estimates. On Test Match, displayed frame 189 shows the ball inferred near player 39. Frame 376 now has a higher-resolution detection where the previous version had an estimate. The annotated MP4s and timelines are local in `outputs/t1/library/<id>/`.
+
+| Coverage across 7,827 eligible frames | Previous | Current |
+| --- | ---: | ---: |
+| Pitch map | 7,238 (92.47%) | 7,593 (97.01%) |
+| Ball with detector evidence | 5,370 (68.61%) | 6,129 (78.31%) |
+| Ball including estimates | 5,502 (70.30%) | 6,892 (88.05%) |
+
+**Pitch.** All 7,238 previous fits were preserved. The second pass added 295 frames using extended camera motion and 60 using pan corroborated by player tracks. It starts at an existing camera fit, compares forward and backward projections on the occupied part of the pitch and fades the influence of distant anchors. Beyond four seconds, up to six seconds, it requires touchline support. Cuts, contradictory fits and insufficient support still leave 234 blank frames. Fifteen clips have a map on every gameplay frame. Camera drift remains possible. In simulated one-second gaps, 160 of 162 windows yielded a projection. The median disagreement with withheld camera fits was 0.301 m versus 4.105 m holding the view still. These are comparisons to the existing pipeline, with no independent survey of the pitch.
+
+**Ball.** The frozen M32 checkpoint rescanned 2,457 missed frames on Apple MPS at 1280 × 720 using the existing local previews. A recovery requires nearby visual support and a motion path to an original observation. Of 759 recovered boxes, 667 came from the higher-resolution pass and 92 from the original 960 × 540 candidates. The original detection, ownership, 40-frame streak, player IDs and human labels were unchanged. Of 208 eligible one-frame gaps with detections on both sides, 145 yielded a box, 45 an estimate and 18 remained open. The other five single-frame gaps were at boundaries.
+
+The 763 estimates include 335 interpolations, 167 short predictions from recent ball motion, 147 following the same player at both ends of the gap, 84 following the ball into a player's lower body and 30 from prior close control. The tracker uses up to 0.24 s of motion history, compensates for camera pan and caps free prediction at 0.20 s. Interpolation can use a future observation up to 0.52 s of missing footage away, or 0.88 s with the same player near both endpoints. Overlap with one player box flagged 533 possible occlusions. This cannot establish actual visibility or possession. Estimates never become anchor observations. Long losses still affect Giroud especially.
+
+**Quality checks.** On the 437 existing sparse references, 420 had a visible ball. Correct visual matches rose from 352 to 367, with precision moving from 352/367 (95.91%) to 367/386 (95.08%) and recall from 352/420 (83.81%) to 367/420 (87.38%). The center tolerance is 1% of the image diagonal. Of the newly located frames with references, 15/19 recovered boxes and 9/18 estimates matched. The labels include training and development footage. They cannot establish accuracy on unseen matches. When 0.20 s of existing detections were hidden, the tracker covered the entire window in 579/663 cases. Median endpoint error against those withheld detector outputs was 0.72% of the diagonal versus 2.03% holding still.
+
+### Reproduce from the existing local library
+
+Run these from the project root with the frozen M32 weights, camera caches and FFmpeg available. The rescan reuses per-clip results when the source, preview hash, model, resolution and list of missed frames match.
+
+```sh
+PYTHON="$HOME/Library/Caches/TactiqAI/backend-m17/bin/python"
+"$PYTHON" -m scripts.prepare_t1_pitch
+"$PYTHON" -m scripts.rescan_t1_ball
+"$PYTHON" -m scripts.publish_t1_library --refresh-occlusions
+"$PYTHON" -m scripts.verify_t1_library
+"$PYTHON" -m scripts.check_t1_camera
+"$PYTHON" -m scripts.check_t1_occlusions
+"$PYTHON" -m unittest tests.test_t1_temporal tests.test_t1_occlusion tests.test_t1_camera tests.test_t1_pitch tests.test_cv_t1_library tests.test_cv_t1
+npm --prefix frontend run build
+npm --prefix frontend test -- --run
+(cd frontend && node_modules/.bin/playwright test --config playwright.t1.config.ts)
+```
+
+Verified 8,051 video frames across the 23 previews and their matching annotated downloads. All 38 Python tests, 191 frontend tests and five live browser tests passed. The build passed with the existing bundle-size warning.
+
+| Clip | Gameplay | Mapped | Visual detections | With estimates |
+| --- | ---: | ---: | ---: | ---: |
+| test_match | 538 | 100.00% | 90.52% | 94.61% |
+| team_goal | 500 | 100.00% | 81.20% | 93.20% |
+| giroud | 450 | 100.00% | 51.11% | 55.78% |
+| southampton | 660 | 97.88% | 73.48% | 84.09% |
+| m26_youtube_01_22_01_35 | 307 | 100.00% | 86.32% | 97.39% |
+| m26_youtube_02_10_02_20 | 248 | 100.00% | 69.76% | 77.42% |
+| m26_youtube_02_34_02_46 | 298 | 100.00% | 83.89% | 92.95% |
+| m26_youtube_04_06_04_15 | 180 | 81.67% | 59.44% | 76.67% |
+| m26_youtube_07_00_07_10 | 217 | 100.00% | 77.42% | 83.41% |
+| m26_youtube_04_56_05_10 | 336 | 92.26% | 63.99% | 80.95% |
+| m28_youtube_01_05_01_21 | 400 | 92.25% | 93.00% | 99.75% |
+| m28_youtube_02_03_02_16 | 304 | 100.00% | 83.88% | 97.70% |
+| m28_youtube_02_51_03_05 | 340 | 100.00% | 93.82% | 98.24% |
+| m28_youtube_03_33_03_55 | 550 | 94.00% | 76.73% | 87.09% |
+| m28_youtube_04_24_04_43 | 475 | 95.16% | 77.47% | 90.74% |
+| m28_youtube_05_23_05_36 | 311 | 100.00% | 79.10% | 91.64% |
+| youtube_aQds7_Drif0_07_28_07_40 | 300 | 94.33% | 76.33% | 90.67% |
+| youtube_aQds7_Drif0_08_40_08_52 | 238 | 100.00% | 77.31% | 85.71% |
+| youtube_aQds7_Drif0_09_20_09_25 | 125 | 100.00% | 89.60% | 94.40% |
+| youtube_aQds7_Drif0_09_32_09_39 | 175 | 100.00% | 62.29% | 68.57% |
+| youtube_aQds7_Drif0_10_31_10_41 | 250 | 100.00% | 89.20% | 98.00% |
+| youtube_aQds7_Drif0_16_36_16_46 | 250 | 100.00% | 86.80% | 95.60% |
+| youtube_aQds7_Drif0_19_20_19_35 | 375 | 84.80% | 76.53% | 87.73% |
+
+## Previous version · short ball occlusions
+
+Open [Test Match](http://127.0.0.1:5173/computer-vision?clip=test_match) and choose **Next estimate**. The dashed cyan ring shows a possible ball location. Green indicates a detector observation. In the previous version, the tracker followed player 68 for one missed frame around 15.64 seconds. The regenerated videos are local at `outputs/t1/library/<id>/tracking.mp4`.
 
 T1 fits motion relative to the same tracked player's feet using the most recent observations, adjusting for changes in player position and size. After confirmed possession it can estimate for up to 0.60 seconds. Consistent proximity alone allows up to 0.32 seconds. Ambiguous control, a fast release, loss of the player, a large motion jump or excluded footage can prevent or end a prediction. An incompatible detection immediately after a gap can veto the estimate offline. Estimates live in `ball_estimate` and never advance the 40-frame possession counter or feed back into detections.
 

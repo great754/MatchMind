@@ -76,7 +76,10 @@ def create_app(registry,provider=None,token=None,default_provider='local',media_
             status.update(media_available=available,media_url=f'/matches/{key}/video.mp4' if available else None)
             if available:media_ids[key]=media_key
     from .ball import read_ball_registry
+    from .cv_sidecars import resolve_evidence
     ball_registry=read_ball_registry(Path('configs/serving/cv_ball.json'))
+    if cv_registry:
+        ball_registry=resolve_evidence(store,{k:v for k,v in ball_registry.items() if k in cv_registry})
     ball_m15_registry=read_ball_registry(Path('configs/serving/cv_ball_m15.json'))
     ball_m16_registry=read_ball_registry(Path('configs/serving/cv_ball_m16.json'))
     cv_reviews={}
@@ -112,6 +115,8 @@ def create_app(registry,provider=None,token=None,default_provider='local',media_
     from .ball import read_ball_registry
     from .cv_events import CVEventReview
     event_registry=read_ball_registry(Path(os.environ.get('MATCHMIND_CV_EVENTS_REGISTRY','configs/serving/cv_events.json')))
+    if cv_reviews:
+        event_registry=resolve_evidence(store,{k:v for k,v in event_registry.items() if k in cv_reviews})
     for key,cv in cv_reviews.items():
         cv.event_review=None;cv.event_diagnostic=None
         if key in event_registry:

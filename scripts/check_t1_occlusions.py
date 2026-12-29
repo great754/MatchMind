@@ -6,7 +6,7 @@ from math import dist, hypot
 from statistics import median
 
 from scripts.prepare_t1_library import LIBRARY
-from src.vision.t1_occlusion import predict_gap
+from src.vision.t1_temporal import recover_ball
 
 
 def audit(clip, result, totals, errors):
@@ -19,10 +19,35 @@ def audit(clip, result, totals, errors):
         observed=result["summary"]["observed"],
         estimated=len(estimates),
     )
+    for i, f in enumerate(frames):
+        if not f["eligible"]:
+            continue
+        hit = f.get("ball_recovery")
+        if hit:
+            totals["recovered"] += 1
+            totals["width_" + str(hit["scale"])] += 1
+            if ref := f.get("reference"):
+                totals["reviewed_recovered"] += 1
+                if ref["box"]:
+                    x, y, w, h = ref["box"]
+                    totals["matched_recovered"] += int(
+                        dist(hit["center"], [x + w / 2, y + h / 2]) <= tolerance
+                    )
+        if (
+            i
+            and i + 1 < len(frames)
+            and frames[i - 1]["ball"]
+            and frames[i + 1]["ball"]
+            and not f["ball"]
+        ):
+            totals["bracketed"] += 1
+            totals["bracketed_recovered"] += int(bool(hit))
+            totals["bracketed_estimated"] += int(bool(f.get("ball_estimate")))
     for f in estimates:
         e = f["ball_estimate"]
         totals[e["basis"]] += 1
-        totals["episodes"] += int(f["frame"] == e["anchor"] + 1)
+        totals["possible_block"] += int("blocker" in e)
+        totals["episodes"] += int(abs(f["frame"] - e["anchor"]) == 1)
         ref = f.get("reference")
         if ref:
             totals["reviewed"] += 1
@@ -40,15 +65,25 @@ def audit(clip, result, totals, errors):
         if not frames[start - 1]["ball"] or not all(f["ball"] for f in window):
             continue
         totals["windows"] += 1
-        prior = frames[max(0, start - round(clip["fps"])) : start]
-        hidden = [
-            dict(f, ball=None, nearest=None, streak=0, owner=None, candidates=[])
-            for f in window
-        ]
-        predictions = list(predict_gap(prior + hidden, len(prior), clip))
-        if len(predictions) != length:
+        # Run the production extrapolator on a copy with all visual ball
+        # evidence removed from the gap. No future frame can influence it.
+        past = frames[max(0, start - round(clip["fps"])) : start + length]
+        sample = [dict(f, frame=i) for i, f in enumerate(past)]
+        for f in sample[-length:]:
+            f.update(
+                ball=None,
+                nearest=None,
+                streak=0,
+                owner=None,
+                candidates=[],
+                rescan=[],
+                reverse=[],
+                local=[],
+            )
+        recover_ball({"frames": sample, "summary": {}}, clip)
+        if not all(f.get("ball_estimate") for f in sample[-length:]):
             continue
-        anchor = prior[-1]["ball"]["center"]
+        anchor = frames[start - 1]["ball"]["center"]
         target = window[-1]["ball"]["center"]
         adjusted = [
             value + sum(f["pan"][k] for f in window) for k, value in enumerate(anchor)
@@ -56,7 +91,7 @@ def audit(clip, result, totals, errors):
         errors.append(
             [
                 dist(p, target) / tolerance
-                for p in (anchor, adjusted, predictions[-1]["center"])
+                for p in (anchor, adjusted, sample[-1]["ball_estimate"]["center"])
             ]
         )
 
@@ -65,6 +100,8 @@ def main():
     totals = Counter()
     errors = []
     for clip in json.loads((LIBRARY / "index.json").read_text()):
+        if clip["group"] == "Full match":
+            continue  # The long recording has a separate ball-only timeline.
         result = json.loads((LIBRARY / clip["id"] / "tracks.json").read_text())
         if (
             result["source_sha256"] != clip["sha256"]
@@ -74,7 +111,7 @@ def main():
         audit(clip, result, totals, errors)
     print(dict(totals))
     print("Paired 0.2 s windows", len(errors))
-    for label, values in zip(("Static", "Pan only", "Player-relative"), zip(*errors)):
+    for label, values in zip(("Static", "Pan only", "T1 temporal"), zip(*errors)):
         print(
             label,
             "median endpoint error (% diagonal)",

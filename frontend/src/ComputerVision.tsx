@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { T1Ask, type Moment } from './T1Ask';
 import {
   ArrowLeft,
   ChevronLeft,
@@ -18,7 +19,7 @@ import {
 } from 'lucide-react';
 import { z } from 'zod';
 import { request } from './api';
-import { pitchSchema, PitchGuides, T1Pitch } from './T1Pitch';
+import { pitchSchema, PitchGuides, playerLabel, T1Pitch } from './T1Pitch';
 import './ComputerVision.css';
 
 const point = z.tuple([z.number(), z.number()]);
@@ -31,15 +32,39 @@ const frame = z.object({
   grass: z.number(),
   pan: point,
   players: z.array(
-    z.object({ id: z.number(), team: z.string(), box, foot: point, residual_px_s: point.nullable() }),
+    z.object({
+      id: z.number(),
+      team: z.string(),
+      keeper_team: z.string().optional(),
+      kit_samples: z.number().optional(),
+      reacquired_after: z.number().int().positive().optional(),
+      box,
+      foot: point,
+      residual_px_s: point.nullable(),
+    }),
   ),
   ball: candidate.nullable(),
+  contact_ball: candidate.nullish(),
+  penalty_mark: z.boolean().optional(),
+  shot_view: z.object({ posts: z.array(point), peak: point.nullable(), goal_candidate: z.boolean() }).optional(),
+  player_estimates: z.array(z.object({
+    id: z.number(), team: z.string(), foot: point, start: z.number(), end: z.number(),
+  })).optional(),
+  ball_recovery: candidate.extend({
+    visual_component: z.boolean().optional(),
+    scale: z.number(), both: z.boolean(), view: z.enum(['reverse','local','wide']).optional(),
+  }).optional(),
+  rescan: z.array(candidate).optional(),
+  reverse: z.array(candidate).optional(),
+  local: z.array(candidate).optional(),
+  wide: z.array(candidate).optional(),
   ball_estimate: z
     .object({
       center: point,
       radius_px: z.number().positive(),
-      player_id: z.number(),
-      basis: z.enum(['possession', 'proximity']),
+      player_id: z.number().optional(),
+      blocker: z.number().optional(),
+      basis: z.enum(['possession', 'proximity', 'carrier', 'screened', 'interpolated', 'predicted', 'backcast']),
       support: z.number(),
       anchor: z.number(),
     })
@@ -48,20 +73,84 @@ const frame = z.object({
   reference: z.object({ box: box.nullable(), matched: z.boolean() }).optional(),
   nearest: z.number().nullable(),
   owner: z.number().nullable(),
+  on_ball: z
+    .object({
+      player_id: z.number(),
+      team: z.string(),
+      basis: z.enum(['control', 'candidate', 'occlusion']),
+    })
+    .nullish(),
+  control: z
+    .object({
+      state: z.string(),
+      team: z.string().nullable(),
+      player_id: z.number().nullable(),
+      distance_m: z.number().nullable(),
+      source: z.enum(['feet', 'pitch']).nullish(),
+      attribution: z.enum(['unknown', 'controlled', 'retained']),
+    })
+    .optional(),
   streak: z.number(),
 });
 const summary = z.object({
+  clean_fusion: z.boolean().optional(),
+  repaired_frames: z.number().optional(),
   filtered_frames: z.array(z.number()),
   gameplay: z.number(),
   observed: z.number(),
   estimated: z.number().optional(),
+  recovered: z.number().optional(),
   coverage: z.number().nullable(),
   kalman_observed: z.number(),
   boxes: z.number(),
   tracks: z.number(),
+  keeper_ids: z.array(z.number()).optional(),
+  roster: z.record(z.string(), z.number().int().min(1).max(22)).optional(),
+  predicted_returns: z.number().optional(),
+  player_estimates: z.number().optional(),
+  reverse_recoveries: z.number().optional(),
+  local_recoveries: z.number().optional(),
+  reacquired: z.number().optional(),
   short_tracks: z.number(),
+  identity_links: z.number().optional(),
+  teammate_repairs: z.number().optional(),
   longest_streak: z.number(),
   possession_frames: z.number(),
+  clip_stats: z
+    .object({
+      events: z.array(
+        z.object({
+          kind: z.enum(['completed', 'intercepted', 'shot']),
+          start: z.number(),
+          end: z.number(),
+          team: z.string().nullable(),
+          player_id: z.number().nullable(),
+          receiver_id: z.number().nullable(),
+          reception: z.enum(['control', 'touch']).optional(),
+          observed_frames: z.number().optional(),
+          goal_candidate: z.boolean().optional(),
+          basis: z.enum(['visual','pitch']).optional(),
+          max_gap: z.number().optional(),
+        }),
+      ),
+      unresolved: z.number(),
+      flight_frames: z.number(),
+      visual_review: z.boolean().optional(),
+    })
+    .optional(),
+  team_possession: z
+    .record(
+      z.string(),
+      z.object({
+        confirmed_passes: z.number(),
+        confirmed_pass_share: z.number().nullable(),
+        controlled_seconds: z.number(),
+        inferred_control_fraction_of_controlled_frames: z.number().nullish(),
+      }),
+    )
+    .optional(),
+  kits: z.record(z.string(), z.string()).optional(),
+  kit_splits: z.array(z.number()).optional(),
   labels: z.record(z.string(), z.number()),
   gaps: z.array(point),
   spells: z.array(z.tuple([z.number(), z.number(), z.number()])),
@@ -81,6 +170,7 @@ const catalog = z.object({
     z.object({
       id: z.string(),
       group: z.string(),
+      offset: z.number().optional(),
       width: z.number(),
       height: z.number(),
       frames: z.number(),
@@ -96,6 +186,9 @@ type Clip = z.infer<typeof catalog>['clips'][number];
 type Frame = z.infer<typeof frame>;
 type Metrics = z.infer<typeof summary>;
 const colors: Record<string, string> = {
+  'Team A': '#ff6f75',
+  'Team B': '#57d3ff',
+  Other: '#ffc65f',
   Red: '#ff505e',
   Yellow: '#ffdf3a',
   Blue: '#51a9ff',
@@ -113,12 +206,31 @@ const ratio = (n: number, total: number) => pct(total ? n / total : null);
 const clock = (s: number) => Math.floor(s / 60) + ':' + String(Math.floor(s) % 60).padStart(2, '0');
 const url = (clip: Clip, file: string) => '/api/cv/t1/' + encodeURIComponent(clip.id) + '/' + file;
 const label = (clip: Clip) =>
-  clip.group === 'Originals'
+  clip.group === 'Full match'
+    ? clip.id.replace(/_long$/, '').split('_').map(name => name.charAt(0).toUpperCase() + name.slice(1)).join(' v ')
+    : clip.group === 'Originals'
     ? clip.id.replaceAll('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase())
     : clip.id.slice(-11).replace(/(\d\d)_(\d\d)_(\d\d)_(\d\d)/, '$1:$2 – $3:$4');
 const source = (c: Clip) => (c.group === 'Originals' ? 'Original' : c.group);
+const detected = (s: Metrics) => s.observed + (s.recovered ?? 0);
+const coverage = (s: Metrics) => (s.gameplay ? detected(s) / s.gameplay : null);
+function trackLabel(stats: Metrics, id?: number | null) {
+  return id != null && stats.keeper_ids?.includes(id) ? 'GK' : playerLabel(stats.roster, id);
+}
+const contactHit = (f: Frame) => f.contact_ball === undefined ? f.ball ?? f.ball_recovery : f.contact_ball;
 const state = (f: Frame) =>
-  !f.eligible ? 'Filtered' : f.ball ? 'Observed' : f.ball_estimate ? 'Inferred' : 'Lost';
+  !f.eligible
+    ? 'Filtered'
+    : f.penalty_mark ? 'Spot filtered'
+    : f.contact_ball ? 'Alternate'
+    : f.contact_ball === null ? 'Rejected'
+    : f.ball
+      ? 'Observed'
+      : f.ball_recovery
+        ? 'Recovered'
+        : f.ball_estimate
+          ? 'Inferred'
+          : 'Lost';
 
 function path(frames: Frame[], index: number, fps: number) {
   const points: string[] = [];
@@ -127,18 +239,182 @@ function path(frames: Frame[], index: number, fps: number) {
   for (let i = index; i >= 0 && index - i < Math.round(fps); i--) {
     const f = frames[i],
       prev = frames[i - 1];
-    if (!f.ball) break;
-    const [x, y] = f.ball.center;
+    const hit = contactHit(f),
+      prior = prev && contactHit(prev);
+    if (!hit) break;
+    const [x, y] = hit.center;
     points.push([x + dx, y + dy].join(','));
-    if (
-      !prev?.ball ||
-      Math.hypot(x - prev.ball.center[0] - f.pan[0], y - prev.ball.center[1] - f.pan[1]) > 64
-    )
-      break;
+    if (!prior || Math.hypot(x - prior.center[0] - f.pan[0], y - prior.center[1] - f.pan[1]) > 64) break;
     dx += f.pan[0];
     dy += f.pan[1];
   }
   return points.join(' ');
+}
+
+const ballLabels = { control: 'On ball', candidate: 'Likely', occlusion: 'Inferred' };
+const noPlayer: Record<string, string> = {
+  in_flight: 'Pass in flight',
+  shot_flight: 'Shot in flight',
+  free: 'Loose ball',
+  contested: 'Contested',
+  out_of_play: 'Out of play',
+};
+const eventLabels = { completed: 'Pass', intercepted: 'Intercepted', shot: 'Shot candidate' };
+const share = (fraction?: number | null) => (fraction == null ? '—' : (100 * fraction).toFixed(1) + '%');
+
+function ClipStats({ clip, stats, seek }: { clip: Clip; stats: Metrics; seek: (index: number) => void }) {
+  const [action, setAction] = useState('');
+  const [side, setSide] = useState('');
+  const teams = Object.entries(stats.team_possession ?? {});
+  const data = stats.clip_stats;
+  if (!teams.length) return null;
+  const passes = teams.reduce((count, [, t]) => count + t.confirmed_passes, 0);
+  const shots = data?.events.filter((e) => e.kind === 'shot') ?? [];
+  const goals = shots.filter((e) => e.goal_candidate);
+  const reviewed = data?.visual_review || data?.flight_frames;
+  const transfers = data?.events.filter((e) => e.kind !== 'shot');
+  const interceptions = transfers?.filter((e) => e.kind === 'intercepted');
+  const unknown = shots.filter((e) => !e.team).length;
+  const control = stats.possession_frames / clip.fps;
+  return (
+    <section className="t1-share" aria-label="Clip stats">
+      <header>
+        <h3>{clip.group === 'Full match' ? 'Match stats' : 'Clip stats'}</h3>
+        <small>Estimated</small>
+      </header>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">{clip.group === 'Full match' ? 'Whole match' : 'Whole clip'}</th>
+            {teams.map(([name]) => (
+              <th key={name} scope="col" style={{ color: colors[name] }}>
+                {name}
+              </th>
+            ))}
+            <th scope="col">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Possession</th>
+            {teams.map(([name, t]) => (
+              <td key={name}>{share(t.inferred_control_fraction_of_controlled_frames)}</td>
+            ))}
+            <td>—</td>
+          </tr>
+          <tr>
+            <th scope="row">Time in control</th>
+            {teams.map(([name, t]) => (
+              <td key={name}>{t.controlled_seconds.toFixed(2)}s</td>
+            ))}
+            <td>{control.toFixed(2)}s</td>
+          </tr>
+          {transfers && (
+            <tr>
+              <th scope="row">{stats.clean_fusion ? 'Tracked transfers' : 'Pass attempts'}</th>
+              {teams.map(([name]) => (
+                <td key={name}>{transfers.filter((e) => e.team === name).length}</td>
+              ))}
+              <td>{transfers.length}</td>
+            </tr>
+          )}
+          <tr>
+            <th scope="row">Completed passes</th>
+            {teams.map(([name, t]) => (
+              <td key={name}>{t.confirmed_passes}</td>
+            ))}
+            <td>{passes}</td>
+          </tr>
+          {interceptions && (
+            <tr>
+              <th scope="row">Interceptions</th>
+              {teams.map(([name]) => (
+                <td key={name}>{interceptions.filter((e) => e.team && e.team !== name).length}</td>
+              ))}
+              <td>{interceptions.length}</td>
+            </tr>
+          )}
+          <tr>
+            <th scope="row">Shot candidates</th>
+            {teams.map(([name]) => (
+              <td key={name}>{reviewed ? shots.filter((e) => e.team === name).length : '—'}</td>
+            ))}
+            <td>{reviewed ? shots.length : '—'}</td>
+          </tr>
+          {data?.visual_review && (
+            <tr>
+              <th scope="row">Possible goals</th>
+              {teams.map(([name]) => (
+                <td key={name}>{goals.filter((e) => e.team === name).length}</td>
+              ))}
+              <td>{goals.length}</td>
+            </tr>
+          )}
+          <tr>
+            <th scope="row">Pass share</th>
+            {teams.map(([name, t]) => (
+              <td key={name}>{share(t.confirmed_pass_share)}</td>
+            ))}
+            <td>—</td>
+          </tr>
+        </tbody>
+      </table>
+      <p className="t1-note">
+        {control ? 'Possession splits only the time in control.' : 'No clear control detected.'}{' '}
+        {stats.clean_fusion ? 'Only transfers with a visible outcome count. Some passes are missed.' :
+          ((clip.frames - stats.possession_frames) / clip.fps).toFixed(2)+'s of this clip are unassigned.'}
+      </p>
+      {unknown > 0 && (
+        <p className="t1-note">
+          {unknown === 1 ? 'One shot candidate has' : unknown + ' shot candidates have'} no identified
+          shooter.
+        </p>
+      )}
+      {stats.clean_fusion && <div className="t1-event-filter">
+        <select aria-label="Filter match events" value={action} onChange={e=>setAction(e.target.value)}>
+          <option value="">All events</option>
+          <option value="completed">Completed passes</option>
+          <option value="intercepted">Interceptions</option>
+          <option value="shot">Shot candidates</option>
+        </select>
+        <select aria-label="Filter team" value={side} onChange={e=>setSide(e.target.value)}>
+          <option value="">Both teams</option>
+          {teams.map(([name])=><option key={name}>{name}</option>)}
+        </select>
+      </div>}
+      {data &&
+        data.events.filter(e=>(!action || action===e.kind) &&
+          (!side || (e.kind==='intercepted' ? e.team!==side : e.team===side))).map((e) => (
+          <button key={e.kind + '-' + e.start} className="t1-jump" onClick={() => seek(e.start)}>
+            <CirclePlay size={15} /> {eventLabels[e.kind]} {e.player_id != null && trackLabel(stats, e.player_id)}
+            {e.receiver_id != null && ' → ' + trackLabel(stats, e.receiver_id)}
+            {e.goal_candidate && ' · Possible goal'}
+            <span>{clip.group === 'Full match' ? clock(e.start / clip.fps) : (e.start / clip.fps).toFixed(2)+'s'}</span>
+          </button>
+        ))}
+      {!!data?.unresolved && (
+        <p className="t1-note">
+          {data.unresolved} unresolved {data.unresolved === 1 ? 'transfer' : 'transfers'} excluded.
+        </p>
+      )}
+      <details>
+        <summary>How to read these estimates</summary>
+        <p className="t1-note">
+          Green marks sustained control or a measured touch that redirects the ball. GK marks an estimated goalkeeper.
+          Amber marks a likely player near the ball or an inferred player during a gap. Neither amber state
+          adds possession time.
+        </p>
+        <p className="t1-note">
+          A pass attempt needs ball travel and evidence of a different player touching it. A teammate
+          completes the pass. An opponent must gain control to earn an interception. Pass share splits completed passes between teams, as
+          in the pre-annotated view. A dash means insufficient evidence. Shots are fast trajectories toward
+          either goal. A possible goal means a flight reached the goal mouth in the image.
+          A save or cross can look similar. The video may not show whether the ball crossed the line.
+          A tilde (~) marks a temporary track without a reliable roster match.
+        </p>
+      </details>
+    </section>
+  );
 }
 
 function MetricsPanel({ clip, stats, seek }: { clip: Clip; stats: Metrics; seek: (index: number) => void }) {
@@ -147,31 +423,40 @@ function MetricsPanel({ clip, stats, seek }: { clip: Clip; stats: Metrics; seek:
   return (
     <aside className="t1-metrics">
       <section>
-        <h3>Observed ball coverage</h3>
-        <strong className="t1-figure">{pct(stats.coverage)}</strong>
+        <h3>Detector coverage</h3>
+        <strong className="t1-figure">{pct(coverage(stats))}</strong>
         <p>
-          {stats.observed} of {stats.gameplay} gameplay frames
+          {detected(stats)} of {stats.gameplay} gameplay frames
         </p>
         <div className="t1-bar">
-          <span style={{ width: pct(stats.coverage ?? 0) }} />
+          <span style={{ width: pct(coverage(stats) ?? 0) }} />
         </div>
         <dl>
+          <dt>Original detections</dt>
+          <dd>{stats.observed}</dd>
+          <dt>{stats.clean_fusion ? 'Colour recoveries' : 'Recovered detections'}</dt>
+          <dd>{stats.recovered ?? 0}</dd>
+          {!!stats.reacquired && <><dt>From long gaps</dt><dd>{stats.reacquired}</dd></>}
+          {!!((stats.reverse_recoveries ?? 0) + (stats.local_recoveries ?? 0)) && <>
+            <dt>From zoom / reverse scan</dt>
+            <dd>{stats.local_recoveries ?? 0} / {stats.reverse_recoveries ?? 0}</dd>
+          </>}
           <dt>Kalman baseline</dt>
           <dd>{ratio(stats.kalman_observed, stats.gameplay)}</dd>
           <dt>Inferred frames</dt>
           <dd>{stats.estimated ?? 0}</dd>
           <dt>Including estimates</dt>
-          <dd>{ratio(stats.observed + (stats.estimated ?? 0), stats.gameplay)}</dd>
+          <dd>{ratio(detected(stats) + (stats.estimated ?? 0), stats.gameplay)}</dd>
           <dt>Still lost</dt>
-          <dd>{stats.gameplay - stats.observed - (stats.estimated ?? 0)}</dd>
+          <dd>{stats.gameplay - detected(stats) - (stats.estimated ?? 0)}</dd>
           <dt>Filtered out</dt>
           <dd>
             {clip.frames - stats.gameplay} / {clip.frames}
           </dd>
         </dl>
         <p className="t1-note">
-          Dashed blue rings mark estimates near a tracked player. Only detections count toward observed
-          coverage.
+          These counts are before contact filtering. A detection can be rejected as a pitch mark or
+          replaced by a better candidate. Dashed blue rings show estimates.
         </p>
       </section>
       <section>
@@ -179,25 +464,51 @@ function MetricsPanel({ clip, stats, seek }: { clip: Clip; stats: Metrics; seek:
         <dl>
           <dt>Player boxes</dt>
           <dd>{stats.boxes.toLocaleString()}</dd>
-          <dt>Track IDs</dt>
-          <dd>{stats.tracks}</dd>
-          <dt>Possession spells</dt>
-          <dd>{stats.spells.length}</dd>
-          <dt>Longest proximity</dt>
-          <dd>{stats.longest_streak} frames</dd>
+          {!!stats.player_estimates && <>
+            <dt>Inferred player positions</dt>
+            <dd>{stats.player_estimates}</dd>
+          </>}
+          <dt>{stats.roster ? 'Numbered players' : 'Track IDs'}</dt>
+          <dd>{stats.roster ? Object.keys(stats.roster).length + ' / 22' : stats.tracks}</dd>
+          {stats.predicted_returns != null && (
+            <>
+              <dt>Returns linked by prediction</dt>
+              <dd>{stats.predicted_returns}</dd>
+            </>
+          )}
+          {stats.identity_links != null && (
+            <>
+              <dt>Track fragments linked</dt>
+              <dd>{stats.identity_links}</dd>
+            </>
+          )}
+          {!!stats.repaired_frames && <><dt>Frames with ID repairs</dt><dd>{stats.repaired_frames}</dd></>}
+          {!!stats.teammate_repairs && (
+            <>
+              <dt>Same-team ID corrections</dt>
+              <dd>{stats.teammate_repairs}</dd>
+            </>
+          )}
+          {stats.clip_stats && <>
+            <dt>Possession spells</dt>
+            <dd>{stats.spells.length}</dd>
+            <dt>Direct control</dt>
+            <dd>{(stats.possession_frames / clip.fps).toFixed(2)} s</dd>
+          </>}
         </dl>
-        {stats.spells.map(([start, end, id]) => (
+        {stats.spells.slice(0, clip.group === 'Full match' ? 50 : undefined).map(([start, end, id]) => (
           <button className="t1-jump" key={start} onClick={() => seek(start)}>
-            <CirclePlay size={16} /> #{id} · {(start / clip.fps).toFixed(2)}–
+            <CirclePlay size={16} /> {trackLabel(stats, id)} · {(start / clip.fps).toFixed(2)}–
             {((end + 1) / clip.fps).toFixed(2)}s
           </button>
         ))}
         <p className="t1-note">
-          A player must stay closest within 45 px for 40 consecutive frames. IDs can change after occlusion.
+          {stats.clean_fusion ? 'Track IDs can change after camera cuts or occlusions. Player totals cover the selected track only.' :
+          'Each team gets up to 11 numbers per clip. These are tracking labels, independent of shirt numbers. A tilde marks a temporary player. Their stats cover only that track.'}
         </p>
       </section>
       <section>
-        <h3>Longest detection gaps</h3>
+        <h3>Original detection gaps</h3>
         {!gaps.length && <p>{stats.gameplay ? 'No gaps in gameplay' : 'No qualifying gameplay'}</p>}
         {gaps.slice(0, 3).map(([a, b]) => (
           <button key={a} className="t1-jump" onClick={() => seek(a)}>
@@ -227,7 +538,7 @@ function MetricsPanel({ clip, stats, seek }: { clip: Clip; stats: Metrics; seek:
             ))}
           </tbody>
         </table>
-        <p>Shirt estimates by box</p>
+        <p>Kit groups by box</p>
         <dl>
           {Object.entries(stats.labels).map(([color, n]) => (
             <div key={color}>
@@ -240,13 +551,13 @@ function MetricsPanel({ clip, stats, seek }: { clip: Clip; stats: Metrics; seek:
           ))}
         </dl>
         <p>
-          {stats.short_tracks} tracks lasted at most 3 frames. Possession was assigned for{' '}
-          {stats.possession_frames} frames.
+          {stats.short_tracks} tracks lasted at most 3 frames.{' '}
+          {stats.clip_stats ? `Possession was assigned for ${stats.possession_frames} frames.` : 'Possession is unavailable.'}
         </p>
         {refs ? (
           <p>
             On {refs.eligible} eligible {refs.split} labels, {refs.correct} of {refs.visible} visible balls
-            had a selected center within 1% of the frame diagonal. These sparse labels cannot establish
+            matched an original detection before recovery within 1% of the frame diagonal. These sparse labels cannot establish
             continuous accuracy.
           </p>
         ) : (
@@ -257,29 +568,73 @@ function MetricsPanel({ clip, stats, seek }: { clip: Clip; stats: Metrics; seek:
   );
 }
 
-function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: Frame[] }) {
+type SectionPlayback = { match?: MatchIndex };
+
+function Viewer({ clip, stats, frames: base, match }: { clip: Clip; stats: Metrics; frames: Frame[] } & SectionPlayback) {
   const video = useRef<HTMLVideoElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const [playing, setPlaying] = useState(false),
     [error, setError] = useState(false),
     [index, setIndex] = useState(0);
   const [player, setPlayer] = useState<number | null>(null);
+  const [pages, setPages] = useState(new Map<number,Frame[]>());
+  const [pageError, setPageError] = useState(false);
+  const page = match?.pages.findIndex(([,end]) => index < end) ?? -1;
+  useEffect(() => {
+    if (!match || page < 0) return;
+    let active = true;
+    setPageError(false);
+    for (const [start,end] of match.pages.slice(Math.max(0,page-1),page+2)) {
+      if (pages.has(start)) continue;
+      request(url(clip,'unified/'+start),timeline).then(data => {
+        if (!active) return;
+        if (data.source_sha256 !== clip.sha256 || data.frames.length !== end-start ||
+          data.frames.some((f,i)=>f.frame !== i+start)) throw new Error('Misaligned match');
+        setPages(old => {
+          const next = new Map(old);
+          next.set(start,data.frames);
+          for (const key of next.keys()) if (!match.pages.slice(Math.max(0,page-1),page+2).some(([s])=>s===key)) next.delete(key);
+          return next;
+        });
+      }).catch(()=>{ if (active) setPageError(true); });
+    }
+    return () => { active=false; };
+  }, [page,match,clip]);
+  const frames = useMemo(() => {
+    if (!match) return base;
+    const rows = base.slice();
+    for (const [start,chunk] of pages) rows.splice(start,chunk.length,...chunk);
+    return rows;
+  },[base,pages,match]);
+  const sighting = player !== null ? match?.players[player] : undefined;
+  const controlled = useMemo(()=>stats.spells.reduce((n,[a,b,id])=>n+(id===player ? b-a+1 : 0),0),[stats,player]);
+  const [provider, setProvider] = useState('local');
+  const replayQueue = useRef<Moment[]>([]);
+  function stopReplay() {
+    replayQueue.current = [];
+    video.current?.pause();
+  }
   const [large, setLarge] = useState(false);
   const [guides, setGuides] = useState(false);
   function selectPlayer(id: number) {
-    video.current?.pause();
+    stopReplay();
     setPlayer(id === player ? null : id);
   }
   const [showRef, setShowRef] = useState(false);
   const [layers, setLayers] = useState({ Players: true, Ball: true, Trail: true, Candidates: false });
   const f = frames[index],
-    ball = f.ball,
-    estimate = ball ? undefined : f.ball_estimate,
+    ball = contactHit(f),
+    candidates = [...f.candidates, ...(f.rescan ?? []), ...(f.local ?? []), ...(f.reverse ?? []), ...(f.wide ?? [])],
+    estimate = ball || f.contact_ball === null ? undefined : f.ball_estimate,
     who = f.players.find((p) => p.id === player);
+  const bridge = f.player_estimates?.find((p) => p.id === player);
+  const carrier = f.on_ball;
+  const marker = carrier?.basis === 'control' ? '#bbff73' : '#ffcb63';
   const trail = layers.Trail && layers.Ball ? path(frames, index, clip.fps) : '';
   const scale = Math.max(0.62, clip.height / 1080);
   const seek = useCallback(
     (n: number) => {
+      replayQueue.current = [];
       const v = video.current;
       if (!v) return;
       v.pause();
@@ -289,6 +644,21 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
     },
     [clip.frames, clip.fps],
   );
+  const playMoments = useCallback((moments: Moment[]) => {
+    const v = video.current;
+    if (!v || !moments.length) return;
+    const start = Math.max(0, moments[0].start - Math.round(1.5 * clip.fps));
+    seek(start);
+    replayQueue.current = moments;
+    setLayers(previous => ({ ...previous, Players: true, Ball: true }));
+    void v.play().catch(e => { if (e.name !== 'AbortError') setError(true); });
+  }, [clip.fps, seek]);
+  useEffect(() => {
+    const [current, ...remaining] = replayQueue.current;
+    if (!current || index < Math.min(clip.frames - 1, current.end + Math.round(clip.fps * 0.65))) return;
+    if (remaining.length) playMoments(remaining);
+    else stopReplay();
+  }, [index, clip.frames, clip.fps, playMoments]);
   function toggle() {
     const v = video.current;
     if (!v) return;
@@ -324,20 +694,65 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
       v.removeEventListener('pause', current);
     };
   }, [clip.fps, clip.frames]);
-  const reviewed = frames.filter((r) => r.reference);
-  const missed = reviewed.filter((r) => r.reference?.box && !r.reference.matched);
+  const reviewed = useMemo(() => frames.filter((r) => r.eligible && r.reference), [frames]);
+  function matchesReference(row: Frame) {
+    const box = row.reference?.box;
+    const selected = contactHit(row);
+    if (!box || !selected) return false;
+    const [x, y, w, h] = box;
+    return (
+      Math.hypot(x + w / 2 - selected.center[0], y + h / 2 - selected.center[1]) <=
+      0.01 * Math.hypot(clip.width, clip.height)
+    );
+  }
+  const reviewHits = reviewed.filter(matchesReference).length;
+  const reviewDetections = reviewed.filter(contactHit).length;
+  const missed = reviewed.filter((r) => r.reference?.box && !matchesReference(r));
   function showNext(rows: Frame[]) {
     const target = rows.find((r) => r.frame > index) ?? rows[0];
     setShowRef(true);
     setLayers((l) => ({ ...l, Ball: true }));
     seek(target.frame);
   }
-  const lost = frames.filter((row, i) => state(row) === 'Lost' && (!i || state(frames[i - 1]) !== 'Lost'));
-  const inferred = frames.filter((row) => row.ball_estimate?.anchor === row.frame - 1);
+  const [lost, inferred, recovered] = useMemo(() => match ? ['L','I','R'].map(
+    kind => base.filter((_,i)=>match.flags[i]===kind && match.flags[i-1]!==kind)
+  ) : ['Lost', 'Inferred', 'Recovered'].map(
+    kind => frames.filter((row, i) => state(row) === kind && (!i || state(frames[i-1]) !== kind))
+  ), [frames]);
+  const nextRecovery = recovered.find((row) => row.frame > index) ?? recovered[0];
   const nextEstimate = inferred.find((row) => row.frame > index) ?? inferred[0];
+  const nextSpell = stats.spells.find(([start]) => start > index) ?? stats.spells[0];
+  const [activePass, setActivePass] = useState<number | null>(null);
+  function inspectEvent(start: number, release = start) {
+    setActivePass(release);
+    setLayers((old) => ({ ...old, Ball: true, Players: true }));
+    seek(start);
+  }
+  const passes = stats.clip_stats?.events.filter((e) => e.kind !== 'shot') ?? [];
+  const shot = stats.clip_stats?.events.find((e) => e.kind === 'shot' && e.start <= index && index <= e.end);
+  const playerShots = stats.clip_stats?.events.filter((e) => e.kind === 'shot' && e.player_id === player) ?? [];
+  const atFrame = passes.filter((e) => e.start <= index && index <= e.end);
+  const transfer = atFrame.find((e) => e.start === activePass)
+    ?? (shot ? undefined : atFrame.find((e) => e.start === index) ?? atFrame[0]);
+  const sent = passes.filter((e) => e.player_id === player);
+  const received = passes.filter((e) => e.receiver_id === player && e.kind === 'completed');
   const nextGap = lost.find((row) => row.frame > index) ?? lost[0];
-  const playerFrames =
-    player === null ? [] : frames.filter((row) => row.players.some((p) => p.id === player));
+  const playerFrames = useMemo(() =>
+    player === null ? [] : frames.filter((row) => row.players.some((p) => p.id === player)), [player, frames]);
+  const strip = useMemo(() => {
+    const palette = { Filtered: '#515b69', Lost: '#e9a058', Recovered: '#ffe46b', Inferred: '#69dcff', Control: '#86baff' };
+    const paths = new Map<string, string>();
+    let from = 0;
+    while (from < frames.length) {
+      const color = (row: Frame) => match ? ({C:palette.Control,L:palette.Lost,I:palette.Inferred,R:palette.Recovered,'-':palette.Filtered} as Record<string,string>)[match.flags[row.frame]] : palette[row.owner !== null ? 'Control' : state(row) as keyof typeof palette];
+      const fill = color(frames[from]);
+      let end = from + 1;
+      while (end < frames.length && color(frames[end]) === fill) end++;
+      if (fill) paths.set(fill, (paths.get(fill) ?? '') + 'M' + from + ' 0h' + (end-from) + 'v1H' + from + 'Z');
+      from = end;
+    }
+    return Array.from(paths, ([fill,d]) => <path key={fill} d={d} fill={fill} />);
+  }, [frames]);
   return (
     <div className={'t1-work' + (large ? ' t1-work-wide' : '')}>
       <div className="t1-view">
@@ -372,6 +787,10 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
                 ref={video}
                 src={url(clip, 'video.mp4')}
                 aria-label={label(clip) + ' footage'}
+                onLoadedMetadata={() => {
+                  const seconds = Number(new URLSearchParams(location.search).get('t'));
+                  if (Number.isFinite(seconds) && seconds > 0) seek(Math.floor(seconds * clip.fps) - (clip.offset ?? 0));
+                }}
                 onPlay={() => setPlaying(true)}
                 onPause={() => setPlaying(false)}
                 onError={() => setError(true)}
@@ -383,23 +802,42 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
                 aria-label="Model predictions"
               >
                 {guides && f.pitch && <PitchGuides h={f.pitch.h} />}
+                {layers.Players && bridge && (
+                  <g transform={`translate(${bridge.foot.join(' ')})`} pointerEvents="none"
+                     aria-label="Estimated player position" className="t1-player-estimate">
+                    <ellipse rx={26*scale} ry={11*scale} fill="#06131c" fillOpacity=".5"
+                      stroke="white" strokeWidth={3*scale} strokeDasharray="7 5" />
+                    <text y={-17*scale} fontSize={19*scale} textAnchor="middle" fill="white"
+                      stroke="#06131c" paintOrder="stroke" strokeWidth={4*scale}>
+                      {trackLabel(stats, bridge.id)} estimated
+                    </text>
+                  </g>
+                )}
                 {layers.Players &&
                   f.players.map((p) => {
-                    const [x, y, w, h] = p.box,
-                      color = colors[p.team] ?? '#fff',
-                      number = (p.team === 'Referee' ? 'REF ' : '') + p.id;
-                    const active = p.id === player || p.id === f.owner;
+                    const [x, y, w, h] = p.box;
+                    const team = p.keeper_team ?? p.team;
+                    const color = colors[team] ?? '#fff';
+                    const slot = stats.roster ? stats.roster[p.id] : p.id;
+                    const prefix = team === 'Team A' ? 'A' : team === 'Team B' ? 'B' : '';
+                    const number = match ? prefix + p.id : p.keeper_team ? prefix + ' GK' : team === 'Other' ? '–' : prefix + (slot ?? '~' + p.id);
+                    const onBall = p.id === carrier?.player_id;
+                    const active = p.id === player || onBall;
                     return (
                       <g
                         key={p.id}
                         className="t1-person"
+                        data-team={team}
+                        data-track={p.id}
+                        data-player={slot}
+                        data-on-ball={onBall ? carrier.basis : undefined}
                         onClick={(e) => {
                           e.stopPropagation();
                           selectPlayer(p.id);
                         }}
                       >
                         <title>
-                          {p.team} · Track {p.id}
+                          {team} · {trackLabel(stats, p.id)}
                         </title>
                         <rect
                           x={x}
@@ -408,7 +846,8 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
                           height={h}
                           fill={active ? color : 'transparent'}
                           fillOpacity={active ? 0.16 : 0}
-                          stroke={active ? '#baff7c' : color}
+                          stroke={onBall ? marker : active ? 'white' : color}
+                          strokeDasharray={onBall && carrier.basis !== 'control' ? '8 4' : undefined}
                           strokeWidth={(active ? 5 : 3) * scale}
                           rx={4 * scale}
                         />
@@ -427,15 +866,23 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
                           <text x="4" y="20" fill="#070b0e" fontSize="21" fontWeight="800">
                             {number}
                           </text>
-                          {p.id === f.owner && (
-                            <path d="M0 -28 H32 L16 -3Z" fill="#c5ff75" stroke="#162823" strokeWidth="3" />
+                          {onBall && (
+                            <path d="M0 -28 H32 L16 -3Z" fill={marker} stroke="#162823" strokeWidth="3" />
                           )}
                         </g>
                       </g>
                     );
                   })}
+                {layers.Ball && f.shot_view && (
+                  <g className="t1-shot" stroke="#ffcf59" strokeWidth={3 * scale} fill="none" pointerEvents="none">
+                    <polyline points={f.shot_view.posts.map((p) => p.join(',')).join(' ')} strokeDasharray="10 6"/>
+                    {f.shot_view.peak && (
+                      <path transform={`translate(${f.shot_view.peak.join(' ')}) scale(${scale})`} d="M0 -18 L18 0 0 18 -18 0 Z"/>
+                    )}
+                  </g>
+                )}
                 {layers.Candidates &&
-                  f.candidates.map(({ bbox: [x, y, w, h], score }, i) => (
+                  candidates.map(({ bbox: [x, y, w, h], score }, i) => (
                     <g key={i}>
                       <rect
                         x={x}
@@ -467,7 +914,7 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
                 )}
                 {layers.Ball && ball && (
                   <g fill="none" transform={'translate(' + ball.center.join(' ') + ')'}>
-                    {['#172013', '#a2ff53'].map((color, i) => (
+                    {['#172013', f.ball_recovery ? '#ffe46b' : '#a2ff53'].map((color, i) => (
                       <circle
                         key={color}
                         stroke={color}
@@ -515,30 +962,50 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
             </div>
             <div className="t1-badge" data-state={state(f)}>
               <i />
-              {state(f)}
-              {ball ? ' · ' + ball.score.toFixed(2) : estimate ? ' · Near #' + estimate.player_id : ''}
+              {match && f.eligible && frames[index] === base[index] ? pageError ? 'Overlay unavailable' : 'Loading overlay…' : state(f)}
+              {ball
+                ? ' · ' + ball.score.toFixed(2)
+                : estimate?.player_id !== undefined
+                  ? ' · Near ' + trackLabel(stats, estimate.player_id)
+                  : ''}
             </div>
-            {f.owner !== null && <div className="t1-owner">Possession #{f.owner}</div>}
+            {f.eligible &&
+              layers.Players &&
+              (carrier ? (
+                <button
+                  className="t1-owner"
+                  data-state={carrier.basis}
+                  style={{ color: marker }}
+                  onClick={() => selectPlayer(carrier.player_id)}
+                >
+                  {ballLabels[carrier.basis]} · {carrier.team} {trackLabel(stats, carrier.player_id)}
+                </button>
+              ) : (
+                <div className="t1-owner">{noPlayer[f.control?.state ?? ''] ?? 'No clear owner'}</div>
+              ))}
+            {transfer && layers.Players && layers.Ball && (
+              <button
+                className="t1-transfer"
+                onClick={() => inspectEvent(index === transfer.end ? transfer.start : transfer.end, transfer.start)}
+                title={index === transfer.end ? 'Jump to release' : 'Jump to reception'}
+              >
+                {eventLabels[transfer.kind]} {trackLabel(stats, transfer.player_id)} → {trackLabel(stats, transfer.receiver_id)}
+                <ChevronRight size={14} />
+              </button>
+            )}
+            {shot && !transfer && layers.Ball && (
+              <button className="t1-transfer" onClick={() => inspectEvent(index === shot.end ? shot.start : shot.end)}>
+                {shot.goal_candidate ? 'Possible goal' : 'Shot candidate'} · {index === shot.end ? 'Release' : 'Finish'}
+                <ChevronRight size={14} />
+              </button>
+            )}
             {error && <p role="alert">Playback failed. Try the annotated MP4.</p>}
           </div>
           <div className="t1-controls">
             <div className="t1-seek">
               <svg viewBox={'0 0 ' + frames.length + ' 1'} preserveAspectRatio="none" aria-hidden="true">
                 <rect width={frames.length} height="1" fill="#92dc9e" />
-                {stats.filtered_frames.map((n) => (
-                  <rect key={n} x={n} width="1" height="1" fill="#515b69" />
-                ))}
-                {stats.gaps.map(([a, b]) => (
-                  <rect key={a} x={a} width={b - a + 1} height="1" fill="#e9a058" />
-                ))}
-                {frames
-                  .filter((row) => row.ball_estimate)
-                  .map((row) => (
-                    <rect key={row.frame} x={row.frame} width="1" height="1" fill="#69dcff" />
-                  ))}
-                {stats.spells.map(([a, b]) => (
-                  <rect key={a} x={a} width={b - a + 1} height="1" fill="#86baff" />
-                ))}
+                {strip}
               </svg>
               <input
                 aria-label="Seek frame"
@@ -564,7 +1031,7 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
                 <SkipForward size={16} />
               </button>
               <span>
-                {clock(index / clip.fps)} / {clock(clip.frames / clip.fps)}
+                {clip.offset != null ? 'Match ' + clock((clip.offset + index) / clip.fps) : clock(index / clip.fps) + ' / ' + clock(clip.frames / clip.fps)}
               </span>
               <small>
                 Frame {index + 1} / {clip.frames}
@@ -593,13 +1060,48 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
             </div>
           </div>
         </div>
+        <T1Ask key={clip.id + '/' + player} clip={clip} frame={index} player={player}
+          label={trackLabel(stats, player)} events={!!stats.clip_stats} provider={provider} setProvider={setProvider}
+          clear={() => { stopReplay(); setPlayer(null); }} stop={stopReplay} replay={playMoments} />
+        {match && <p className="t1-note">One match timeline · {stats.identity_links} track links across processing boundaries. A player may receive another ID after a cut or ambiguous crossing. Team letters follow estimated kit colors.</p>}
+        {stats.kits && (
+          <div className="t1-kit-key" aria-label="Team key">
+            {Object.entries(stats.kits).map(([name, swatch]) => (
+              <span key={name} style={{ color: colors[name] }}>
+                <i title="Estimated shirt color" style={{ background: swatch, borderColor: colors[name] }} />
+                {name} · {f.players.filter((p) => (p.keeper_team ?? p.team) === name).length}
+              </span>
+            ))}
+            <span style={{ color: colors.Other }}>
+              Other · {f.players.filter((p) => !p.keeper_team && p.team === 'Other').length}
+            </span>
+            <span>Unknown · {f.players.filter((p) => p.team === 'Unknown').length}</span>
+          </div>
+        )}
         <div className="t1-legend">
-          {['Observed', 'Inferred', 'Lost', 'Filtered', 'Possession'].map((name, i) => (
+          {['Observed', 'Recovered', 'Inferred', 'Lost', 'Filtered', 'Possession'].map((name, i) => (
             <span key={name}>
-              <i style={{ background: ['#92dc9e', '#69dcff', '#e9a058', '#515b69', '#86baff'][i] }} />
+              <i
+                style={{ background: ['#92dc9e', '#ffe46b', '#69dcff', '#e9a058', '#515b69', '#86baff'][i] }}
+              />
               {name}
             </span>
           ))}
+          {nextSpell && (
+            <button onClick={() => inspectEvent(nextSpell[0])}>
+              Next possession <ChevronRight size={14} />
+            </button>
+          )}
+          {nextRecovery && (
+            <button
+              onClick={() => {
+                setLayers((old) => ({ ...old, Ball: true }));
+                seek(nextRecovery.frame);
+              }}
+            >
+              Next recovery <ChevronRight size={14} />
+            </button>
+          )}
           {nextEstimate && (
             <button
               onClick={() => {
@@ -639,29 +1141,74 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
             Clear all
           </button>
         </div>
+        {transfer?.observed_frames != null && layers.Ball && layers.Players && (
+          <p className="t1-note t1-flight-evidence">
+            Ball seen in {transfer.observed_frames} of {transfer.end - transfer.start + 1} frames ·{' '}
+            {transfer.reception === 'touch' ? 'One-touch reception' : 'Receiver gained control'}
+            {!!transfer.max_gap && ' · Longest gap ' + (transfer.max_gap / clip.fps).toFixed(2) + 's'}
+          </p>
+        )}
+        {shot && layers.Ball && (
+          <p className="t1-inference-note">
+            {shot.basis === 'visual'
+              ? 'Gold outlines the estimated goal. The diamond marks a possible ball position during the shot.'
+              : 'The ball moved quickly toward the goal line on the pitch map.'}
+          </p>
+        )}
+        {f.contact_ball !== undefined && (
+          <p className="t1-inference-note">
+            {f.penalty_mark ? 'A sudden jump to a stationary penalty mark was excluded from possession.' : f.contact_ball
+              ? 'The pass analysis selected another detector box along the ball’s path.'
+              : 'The detection jumped away from the ball’s path and was excluded from possession.'}
+          </p>
+        )}
+        {f.ball_recovery && f.contact_ball === undefined && (
+          <p className="t1-inference-note">
+            Recovered from the{' '}
+            {f.ball_recovery.visual_component ? 'ball colour and motion path' :
+              f.ball_recovery.view === 'wide' ? '1920 × 1080 search' :
+              f.ball_recovery.view === 'local' ? 'zoomed search' :
+              f.ball_recovery.view === 'reverse' ? 'reverse scan' :
+              f.ball_recovery.scale === 1280 ? 'higher-resolution pass' : 'original candidate list'} using
+            nearby detections. {f.ball_recovery.both && 'Both scales found a candidate here.'}
+          </p>
+        )}
         {estimate && (
           <p className="t1-inference-note">
-            <strong>Ball inferred near #{estimate.player_id}</strong> ·{' '}
-            {((index - estimate.anchor) / clip.fps).toFixed(2)}s since detection.{' '}
-            {estimate.basis === 'possession'
-              ? 'This track held possession before the gap.'
-              : 'The ball followed this player for ' + estimate.support + ' observed frames.'}
+            <strong>
+              Ball inferred{estimate.player_id !== undefined ? ' near ' + trackLabel(stats, estimate.player_id) : ''}
+            </strong>{' '}
+            · {(Math.abs(index - estimate.anchor) / clip.fps).toFixed(2)}s{' '}
+            {index < estimate.anchor ? 'before reacquisition' : 'since detection'}.{' '}
+            {
+              {
+                possession: 'The ball stayed close to this player before the gap.',
+                proximity: 'The ball followed this player for ' + estimate.support + ' observed frames.',
+                carrier: 'The ball was near the same player before and after this gap.',
+                screened: 'The ball path entered this player’s box near their feet.',
+                interpolated: 'Estimated between detections using camera and ball motion.',
+                predicted: 'Projected from the last ' + estimate.support + ' detections.',
+                backcast: 'Projected backward from the next ' + estimate.support + ' detections.',
+              }[estimate.basis]
+            }
+            {estimate.blocker !== undefined && ' Possible occlusion by ' + trackLabel(stats, estimate.blocker) + '.'}
           </p>
         )}
         {stats.references && reviewed.length > 0 && (
           <section className="t1-checks">
             <h3>
-              Human checks <small>{stats.references.split}</small>
+              Detection checks <small>{stats.references.split}</small>
             </h3>
             <p>
-              {stats.references.correct} of {stats.references.visible} visible balls matched ·{' '}
-              {stats.references.observed} detections across {stats.references.eligible} reviewed frames
+              {reviewHits} of {stats.references.visible} visible balls matched · {reviewDetections} detections
+              across {stats.references.eligible} reviewed frames
             </p>
             <p className="t1-note">
-              Precision {ratio(stats.references.correct, stats.references.observed)} · Recall{' '}
-              {ratio(stats.references.correct, stats.references.visible)} · F1{' '}
-              {ratio(2 * stats.references.correct, stats.references.observed + stats.references.visible)} on
-              these labels only. A match is within 1% of the image diagonal.
+              Precision {ratio(reviewHits, reviewDetections)} · Recall{' '}
+              {ratio(reviewHits, stats.references.visible)} · F1{' '}
+              {ratio(2 * reviewHits, reviewDetections + stats.references.visible)} on these labels only. A
+              match is within 1% of the image diagonal. Checks use the selected box after contact filtering.
+              Inferred positions and gold shot markers are excluded.
             </p>
             <div>
               <button onClick={() => showNext(reviewed)}>Next reviewed frame</button>
@@ -675,7 +1222,7 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
                   ? 'No reference on this frame'
                   : !f.reference.box
                     ? 'Reviewer marked the ball absent'
-                    : f.reference.matched
+                    : matchesReference(f)
                       ? 'Human box · matched'
                       : 'Human box · missed'}
               </p>
@@ -684,17 +1231,59 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
         )}
         <section className="t1-readout">
           <h3>
-            {player === null ? 'Frame details' : 'Track #' + player + ' · ' + (who?.team ?? 'Out of view')}
+            {player === null ? 'Frame details' : 'Player ' + trackLabel(stats, player) + ' · ' + (who?.keeper_team ?? who?.team ?? (bridge ? 'Estimated position' : 'Out of view'))}
           </h3>
           {player !== null ? (
             <>
-              <button aria-label="Clear player" onClick={() => setPlayer(null)}>
+              <button aria-label="Clear player" onClick={() => { stopReplay(); setPlayer(null); }}>
                 <X size={16} />
               </button>
+              {bridge && <p className="t1-note">
+                The dashed ring estimates the player’s position between two sightings.
+                It adds no time in possession.{' '}
+                <button className="t1-jump" onClick={() => seek(bridge.end)}>Go to next sighting</button>
+              </p>}
               <p>
-                {playerFrames.length} frames visible · {playerFrames.filter((r) => r.owner === player).length}{' '}
-                possession frames
+                {sighting?.[2] ?? playerFrames.length} frames visible
+                {stats.clip_stats && ` · ${controlled} control frames`}
+                {who?.kit_samples !== undefined && ' · ' + who.kit_samples + ' kit samples'}
               </p>
+              {stats.clip_stats ? <p className="t1-player-stats">
+                {(controlled / clip.fps).toFixed(2)}s in control ·{' '}
+                {sent.filter((e) => e.kind === 'completed').length}{!stats.clean_fusion && '/'+sent.length} passes completed ·{' '}
+                {received.length} received ·{' '}
+                {passes.filter((e) => e.kind === 'intercepted' && e.receiver_id === player).length} interceptions ·{' '}
+                {playerShots.length} shot candidates
+              </p> : <p>This recording has track sightings only. Event statistics are unavailable.</p>}
+              {stats.roster && stats.roster[player] == null && (
+                <p className="t1-note">Temporary track. No reliable roster match yet. Stats cover this track only.</p>
+              )}
+              {playerFrames.map((row) => {
+                const missed = row.players.find((p) => p.id === player)?.reacquired_after;
+                return missed ? (
+                  <button className="t1-jump" key={row.frame} onClick={() => seek(Math.max(0, row.frame - missed - 5))}>
+                    <CirclePlay size={15} /> Rejoined after {missed} missed {missed === 1 ? 'frame' : 'frames'}
+                    <span>{(row.frame / clip.fps).toFixed(2)}s</span>
+                  </button>
+                ) : null;
+              })}
+              {passes
+                .filter((e) => e.player_id === player || e.receiver_id === player)
+                .map((e) => (
+                  <button
+                    className="t1-jump"
+                    key={e.start}
+                    onClick={() => seek(e.player_id === player ? e.start : e.end)}
+                  >
+                    <CirclePlay size={15} /> {eventLabels[e.kind]} {trackLabel(stats, e.player_id)} → {trackLabel(stats, e.receiver_id)}
+                    <span>{((e.player_id === player ? e.start : e.end) / clip.fps).toFixed(2)}s</span>
+                  </button>
+                ))}
+              {stats.kit_splits?.includes(player) && (
+                <p className="t1-note">
+                  The kit changes on this track. Its ID may have switched players during a crossing.
+                </p>
+              )}
               {who && (
                 <p>
                   Foot position · {Math.round(who.foot[0])}, {Math.round(who.foot[1])} px
@@ -702,15 +1291,19 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
                     ' · Camera-adjusted motion ' + Math.round(Math.hypot(...who.residual_px_s)) + ' px/s'}
                 </p>
               )}
-              <button className="t1-jump" onClick={() => seek(playerFrames[0].frame)}>
+              <button className="t1-jump" onClick={() => seek(sighting?.[0] ?? playerFrames[0]?.frame ?? index)}>
                 Jump to first appearance
               </button>
             </>
           ) : (
             <>
               <p>
-                {f.players.length} player boxes · {Math.round(f.grass * 100)}% grass · {f.candidates.length}{' '}
-                ball candidates · {f.streak} / 40 proximity frames
+                {f.players.length} player boxes · {Math.round(f.grass * 100)}% grass · {candidates.length}{' '}
+                ball candidates
+                {f.control && ' · ' + f.control.state.replaceAll('_', ' ')}
+                {f.control?.source === 'feet' && ' · close to feet across frames'}
+                {f.control?.distance_m != null &&
+                  ' · nearest player ' + f.control.distance_m.toFixed(2) + ' m'}
               </p>
               <p className="t1-note">
                 {ball && 'Ball center · ' + ball.center.map((n) => Math.round(n)).join(', ') + ' px. '}
@@ -722,6 +1315,8 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
       </div>
       <div className="t1-side">
         <T1Pitch
+          roster={stats.roster}
+          mapping={match?.mapped}
           frames={frames}
           index={index}
           fps={clip.fps}
@@ -734,13 +1329,14 @@ function Viewer({ clip, stats, frames }: { clip: Clip; stats: Metrics; frames: F
           large={large}
           onResize={() => setLarge(!large)}
         />
+        <ClipStats clip={clip} stats={stats} seek={inspectEvent} />
         <MetricsPanel clip={clip} stats={stats} seek={seek} />
       </div>
     </div>
   );
 }
 
-function Playback({ clip }: { clip: Clip }) {
+function Playback({ clip, ...playback }: { clip: Clip } & SectionPlayback) {
   const [frames, setFrames] = useState<Frame[]>([]);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -780,14 +1376,40 @@ function Playback({ clip }: { clip: Clip }) {
         This page updates automatically.
       </p>
     );
-  return <Viewer clip={clip} stats={clip.summary} frames={frames} />;
+  return <Viewer clip={clip} stats={clip.summary} frames={frames} {...playback} />;
+}
+
+const matchIndex = z.object({
+  source_sha256: z.string(), pages: z.array(point), mapped: z.string(), flags: z.string(),
+  players: z.record(z.string(), z.tuple([z.number(), z.number(), z.number()])),
+});
+type MatchIndex = z.infer<typeof matchIndex>;
+
+function MatchPlayback({ clip }: { clip: Clip }) {
+  const [data, setData] = useState<MatchIndex>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let live = true;
+    request(url(clip, 'unified/index'), matchIndex).then(result => {
+      if (result.source_sha256 !== clip.sha256 || result.flags.length !== clip.frames ||
+          result.mapped.length !== clip.frames) throw new Error('Match timeline changed');
+      if (live) setData(result);
+    }).catch(e => { if (live) setError(e.message); });
+    return () => { live = false; };
+  }, [clip]);
+  const frames = useMemo(() => data ? Array.from(data.flags, (flag, i): Frame => ({
+    frame:i, eligible:flag !== '-', grass:0, pan:[0,0], players:[], candidates:[],
+    ball:null, nearest:null, owner:null, streak:0,
+  })) : [], [data]);
+  if (!data || !clip.summary) return <p>{error || 'Loading match…'}</p>;
+  return <Viewer clip={clip} stats={clip.summary} frames={frames} match={data} />;
 }
 
 function Compare({ clips, choose, close }: { clips: Clip[]; choose: (c: Clip) => void; close: () => void }) {
   const [order, setOrder] = useState('library');
   const ready = clips.filter((c) => c.summary);
   const total = ready.reduce((n, c) => n + c.summary!.gameplay, 0);
-  const observed = ready.reduce((n, c) => n + c.summary!.observed, 0);
+  const observed = ready.reduce((n, c) => n + detected(c.summary!), 0);
   const baseline = ready.reduce((n, c) => n + c.summary!.kalman_observed, 0);
   const ordered =
     order === 'library'
@@ -795,7 +1417,7 @@ function Compare({ clips, choose, close }: { clips: Clip[]; choose: (c: Clip) =>
       : [...clips].sort((a, b) => {
           if (a.summary?.coverage == null) return b.summary?.coverage == null ? 0 : 1;
           if (b.summary?.coverage == null) return -1;
-          return (order === 'lowest' ? 1 : -1) * (a.summary.coverage - b.summary.coverage);
+          return (order === 'lowest' ? 1 : -1) * (coverage(a.summary)! - coverage(b.summary)!);
         });
   return (
     <section className="t1-analysis t1-compare">
@@ -804,7 +1426,7 @@ function Compare({ clips, choose, close }: { clips: Clip[]; choose: (c: Clip) =>
           <span className="t1-model">T1 · {ready.length} clips ready</span>
           <h2>Compare clips</h2>
           <p>
-            T1 selected a ball on {observed.toLocaleString()} of {total.toLocaleString()} gameplay frames (
+            T1 detected a ball before contact filtering on {observed.toLocaleString()} of {total.toLocaleString()} gameplay frames (
             {ratio(observed, total)}). Kalman coverage was {ratio(baseline, total)}.
           </p>
         </div>
@@ -828,13 +1450,19 @@ function Compare({ clips, choose, close }: { clips: Clip[]; choose: (c: Clip) =>
               {[
                 'Clip',
                 'T1',
+                'Completed passes',
+                'Interceptions',
+                'Shot candidates',
+                'Possible goals',
+                'Control time',
                 'Kalman',
                 'Observed / eligible',
+                'Recovered',
                 'Inferred',
                 'With estimates',
                 'Filtered',
                 'Boxes',
-                'Track IDs',
+                'Numbered players',
                 'Spells',
               ].map((h) => (
                 <th key={h}>{h}</th>
@@ -852,20 +1480,32 @@ function Compare({ clips, choose, close }: { clips: Clip[]; choose: (c: Clip) =>
                 </td>
                 {c.summary ? (
                   <>
-                    <td>{pct(c.summary.coverage)}</td>
+                    <td>{pct(coverage(c.summary))}</td>
+                    <td>
+                      {c.summary.clip_stats?.events.filter((e) => e.kind === 'completed').length ?? '—'}
+                    </td>
+                    <td>{c.summary.clip_stats?.events.filter((e) => e.kind === 'intercepted').length ?? '—'}</td>
+                    <td>
+                      {c.summary.clip_stats?.flight_frames || c.summary.clip_stats?.visual_review
+                        ? c.summary.clip_stats.events.filter((e) => e.kind === 'shot').length
+                        : '—'}
+                    </td>
+                    <td>{c.summary.clip_stats?.visual_review ? c.summary.clip_stats.events.filter((e) => e.goal_candidate).length : '—'}</td>
+                    <td>{(c.summary.possession_frames / c.fps).toFixed(2)}s</td>
                     <td>{ratio(c.summary.kalman_observed, c.summary.gameplay)}</td>
                     <td>
-                      {c.summary.observed} / {c.summary.gameplay}
+                      {detected(c.summary)} / {c.summary.gameplay}
                     </td>
+                    <td>{c.summary.recovered ?? 0}</td>
                     <td>{c.summary.estimated ?? 0}</td>
-                    <td>{ratio(c.summary.observed + (c.summary.estimated ?? 0), c.summary.gameplay)}</td>
+                    <td>{ratio(detected(c.summary) + (c.summary.estimated ?? 0), c.summary.gameplay)}</td>
                     <td>{c.frames - c.summary.gameplay}</td>
                     <td>{c.summary.boxes.toLocaleString()}</td>
-                    <td>{c.summary.tracks}</td>
+                    <td>{c.summary.roster ? Object.keys(c.summary.roster).length : '—'}</td>
                     <td>{c.summary.spells.length}</td>
                   </>
                 ) : (
-                  <td colSpan={9}>{c.status}</td>
+                  <td colSpan={15}>{c.status}</td>
                 )}
               </tr>
             ))}
@@ -991,7 +1631,7 @@ export default function ComputerVision() {
                   <span>
                     <b>{label(c)}</b>
                     <small>
-                      {source(c)} · {c.summary ? pct(c.summary.coverage) : c.status}
+                      {source(c)} · {c.summary ? pct(coverage(c.summary)) : c.status}
                     </small>
                   </span>
                 </button>
@@ -1015,7 +1655,7 @@ export default function ComputerVision() {
                   </p>
                 </div>
                 <div className="t1-actions">
-                  {chosen.status === 'ready' && (
+                  {chosen.status === 'ready' && chosen.group !== 'Full match' && (
                     <a href={url(chosen, 'tracking.mp4')} download>
                       <Download size={16} /> Annotated MP4
                     </a>
@@ -1036,7 +1676,7 @@ export default function ComputerVision() {
                   </button>
                 </div>
               </div>
-              <Playback clip={chosen} key={chosen.id} />
+              {chosen.group === 'Full match' ? <MatchPlayback clip={chosen} key={chosen.id} /> : <Playback clip={chosen} key={chosen.id} />}
             </section>
           )}
         </div>

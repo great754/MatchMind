@@ -9,7 +9,10 @@ export const pitchSchema = z.object({
   source: z.string(),
   anchor: z.number().int().nonnegative().optional(),
   shift_px: point.optional(),
+  assumption: z.string().optional(),
   bidirectional: z.boolean().optional(),
+  refined: z.boolean().optional(),
+  stabilized: z.boolean().optional(),
 });
 
 type Point = [number, number];
@@ -17,10 +20,13 @@ type Frame = {
   frame: number;
   eligible: boolean;
   pitch?: z.infer<typeof pitchSchema> | null;
-  players: { id: number; foot: Point; team: string }[];
-  owner: number | null;
+  players: { id: number; foot: Point; team: string; keeper_team?: string }[];
+  player_estimates?: { id: number; foot: Point }[];
+  on_ball?: { player_id: number; basis: 'control' | 'candidate' | 'occlusion' } | null;
   ball: { center: Point } | null;
-  ball_estimate?: { center: Point; player_id: number };
+  contact_ball?: { center: Point } | null;
+  ball_recovery?: { center: Point };
+  ball_estimate?: { center: Point; player_id?: number };
 };
 
 export function project(frame: Frame, [u, v]: Point): Point | null {
@@ -34,7 +40,8 @@ export function project(frame: Frame, [u, v]: Point): Point | null {
 }
 
 function ballPoint(frame: Frame) {
-  return frame.ball && project(frame, frame.ball.center);
+  const hit = frame.contact_ball === undefined ? frame.ball ?? frame.ball_recovery : frame.contact_ball;
+  return hit && project(frame, hit.center);
 }
 
 function trail(frames: Frame[], index: number, fps: number) {
@@ -137,7 +144,16 @@ export function PitchGuides({ h }: { h: number[] }) {
   );
 }
 
+export type Roster = Record<string, number>;
+
+export function playerLabel(roster: Roster | undefined, id: number | null | undefined) {
+  const number = id == null ? undefined : roster ? roster[id] : id;
+  return number == null ? (id == null ? 'Unassigned' : '~' + id) : '#' + number;
+}
+
 type Props = {
+  roster?: Roster;
+  mapping?: string;
   frames: Frame[];
   index: number;
   fps: number;
@@ -152,6 +168,8 @@ type Props = {
 };
 
 export function T1Pitch({
+  roster,
+  mapping,
   frames,
   index,
   fps,
@@ -166,23 +184,25 @@ export function T1Pitch({
 }: Props) {
   const f = frames[index],
     pitch = f.pitch;
-  const mapped = useMemo(() => frames.filter((r) => r.pitch), [frames]);
+  const mapped = useMemo(() => frames.filter((r) => mapping ? mapping[r.frame] !== '-' : r.pitch), [frames,mapping]);
   const estimated = pitch?.source === 'estimated';
   const segments = useMemo(() => {
-    const estimates = mapped.filter((r) => r.pitch?.source === 'estimated');
+    const estimates = mapped.filter((r) => mapping ? mapping[r.frame] === 'E' : r.pitch?.source === 'estimated');
     function marks(rows: Frame[]) {
       return rows.map((r) => 'M' + r.frame + ' 0.5h1').join('');
     }
     return { mapped: marks(mapped), estimated: marks(estimates), count: estimates.length };
-  }, [mapped]);
+  }, [mapped,mapping]);
   const next = mapped.find((r) => r.frame > index) ?? mapped[0];
   const players = f.players.flatMap((p) => {
     const xy = project(f, p.foot);
-    return xy ? [{ ...p, xy }] : [];
+    return xy ? [{ ...p, team: p.keeper_team ?? p.team, xy }] : [];
   });
   const chosen = players.find((p) => p.id === selected);
+  const gap = f.player_estimates?.find((p) => p.id === selected);
+  const ghost = layers.Players && gap && project(f, gap.foot);
   const ball = layers.Ball && ballPoint(f);
-  const inferred = !f.ball && f.ball_estimate && project(f, f.ball_estimate.center);
+  const inferred = f.contact_ball === undefined && !f.ball && f.ball_estimate && project(f, f.ball_estimate.center);
   return (
     <section className="t1-map" aria-label="Pitch homography" data-frame={index}>
       <header>
@@ -220,15 +240,22 @@ export function T1Pitch({
           {ball && layers.Trail && (
             <polyline fill="none" stroke="white" strokeWidth=".6" points={trail(frames, index, fps)} />
           )}
+          {ghost && (
+            <circle cx={ghost[0]} cy={ghost[1]} r="2" fill="none" stroke="white"
+              strokeWidth=".5" strokeDasharray="1 .6" className="t1-estimated-foot">
+              <title>Estimated player position</title>
+            </circle>
+          )}
           {layers.Players &&
-            players.map(({ id, team, xy: [x, y] }) => (
+            players.map(({ id, team, keeper_team, xy: [x, y] }) => (
               <g
                 key={id}
                 transform={`translate(${x} ${y})`}
                 role="button"
                 tabIndex={0}
-                aria-label={'Select track ' + id}
+                aria-label={'Select player ' + (keeper_team ? 'GK' : playerLabel(roster, id))}
                 aria-pressed={selected === id}
+                data-on-ball={id === f.on_ball?.player_id ? f.on_ball.basis : undefined}
                 onClick={() => onSelect(id)}
                 onKeyDown={(e) => {
                   if (e.key === ' ' || e.key === 'Enter') {
@@ -238,24 +265,32 @@ export function T1Pitch({
                 }}
               >
                 <title>
-                  {team} · #{id} · {x.toFixed(1)}, {y.toFixed(1)} m
+                  {team} · {keeper_team ? 'GK' : playerLabel(roster, id)} · {x.toFixed(1)}, {y.toFixed(1)} m
                 </title>
                 <circle r="2.35" fill="transparent" />
-                {(id === selected || id === f.owner) && (
-                  <circle r="2.15" stroke="#cbff91" strokeWidth=".5" fill="none" />
+                {id === f.on_ball?.player_id ? (
+                  <circle
+                    r="3.1"
+                    stroke={f.on_ball.basis === 'control' ? '#bbff73' : '#ffcb63'}
+                    strokeDasharray={f.on_ball.basis === 'control' ? undefined : '1.2 .5'}
+                    strokeWidth=".65"
+                    fill="none"
+                  />
+                ) : (
+                  id === selected && <circle r="2.15" stroke="white" strokeWidth=".5" fill="none" />
                 )}
                 <circle r="1.34" fill={colors[team] ?? '#fff'} stroke="#0b1817" strokeWidth=".42" />
-                {id === selected && (
+                {(id === selected || id === f.on_ball?.player_id) && (
                   <text
                     textAnchor="middle"
-                    y={y < 4 ? 6 : -3}
+                    y={y < 6 ? 7 : -4}
                     fontSize="3.4"
                     fill="white"
                     stroke="#111"
                     strokeWidth=".7"
                     paintOrder="stroke"
                   >
-                    #{id}
+                    {keeper_team ? 'GK' : playerLabel(roster, id)}
                   </text>
                 )}
               </g>
@@ -272,7 +307,12 @@ export function T1Pitch({
           )}
           {ball && (
             <g transform={`translate(${ball.join(' ')})`} pointerEvents="none">
-              <circle r="2.35" fill="none" stroke="#a2ff53" strokeWidth=".55" />
+              <circle
+                r="2.35"
+                fill="none"
+                stroke={f.ball_recovery ? '#ffe46b' : '#a2ff53'}
+                strokeWidth=".55"
+              />
               <circle r="1" fill="white" stroke="#13231b" strokeWidth=".45" />
             </g>
           )}
@@ -293,12 +333,20 @@ export function T1Pitch({
       <div className="t1-map-info" data-estimated={estimated}>
         <span>
           {estimated
-            ? 'Motion estimate'
+            ? pitch.assumption === 'player_pan'
+              ? 'Pan + player tracks'
+              : pitch.assumption === 'marking_support'
+                ? 'Motion estimate · checked against field markings'
+                : pitch.assumption
+                  ? 'Extended motion estimate'
+                  : 'Motion estimate'
             : pitch
               ? pitch.source === 'landmarks' || pitch.source === 'M8 direct_calibrated'
                 ? 'Landmarks'
                 : 'Camera tracking'
               : 'Unmapped'}
+          {pitch?.refined && ' · Refit'}
+          {pitch?.stabilized && ' · Stabilized'}
         </span>
         <span>
           {gameplay ? ((100 * mapped.length) / gameplay).toFixed(1) + '% · ' : ''}
@@ -342,15 +390,16 @@ export function T1Pitch({
       )}
       <p>
         {selected !== null
-          ? '#' +
-            selected +
-            (chosen ? ' · ' + chosen.xy.map((v) => v.toFixed(1)).join(', ') + ' m' : ' · Off map')
+          ? playerLabel(roster, selected) +
+            (chosen ? ' · ' + chosen.xy.map((v) => v.toFixed(1)).join(', ') + ' m' : ghost ? ' · Estimated position' : ' · Off map')
           : pitch
             ? players.length +
               ' players · ' +
               (inferred
-                ? 'Inferred near #' + f.ball_estimate?.player_id
-                : !f.ball
+                ? f.ball_estimate?.player_id === undefined
+                  ? 'Ball inferred'
+                  : 'Inferred near ' + playerLabel(roster, f.ball_estimate.player_id)
+                : f.contact_ball === null || (!f.contact_ball && !f.ball && !f.ball_recovery)
                   ? 'No ball detection'
                   : ballPoint(f)
                     ? 'Ball projected'

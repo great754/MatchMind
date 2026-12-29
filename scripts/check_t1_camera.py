@@ -64,6 +64,8 @@ def main():
     trials = Counter()
     errors = {0.5: [], 1.0: []}
     for clip in json.loads((ROOT / "index.json").read_text()):
+        if clip["group"] == "Full match":
+            continue  # The long recording has a separate ball-only timeline.
         folder = ROOT / clip["id"]
         tracks = json.loads((folder / "tracks.json").read_text())
         camera = json.loads((folder / "pitch-camera-v5.json").read_text())
@@ -88,7 +90,8 @@ def main():
                 if (
                     not frames[a]["pitch"]
                     or frames[a]["pitch"]["source"] == "estimated"
-                    or abs(a - i) > round(4 * clip["fps"])
+                    or abs(a - i)
+                    > round((6 if p.get("assumption") else 4) * clip["fps"])
                 ):
                     raise ValueError("Invalid reference frame")
                 count["estimated"] += 1

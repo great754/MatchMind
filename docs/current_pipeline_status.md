@@ -1,6 +1,180 @@
 # TactiqAI Current Pipeline Status
 
-## M26 — temporal soccer ball-detection infrastructure; cross-match experiment blocked — 2026-11-28
+## Clean-source T1 match analysis · 2026-12-29
+
+[Open Tottenham v Arsenal at 8 minutes](http://127.0.0.1:5173/computer-vision?clip=tottenham_arsenal_long&t=480). The 51:39 recording now uses the clean Azure source, full-match Ask and filters for team and event type. Across 86,722 gameplay frames, ball coverage excluding estimates rose from 49.57% to 62.72%. Direct control increased from 230.52 to 373.22 seconds. T1 estimated 129 completed passes (69 A, 60 B), up from 54. Three crossed processing boundaries. It also flagged one interception and eight shot candidates.
+
+The revised transfer rules retained 55 completions on 23 short clips. Only 2 of 7 reviewed passes met the strict timing check in each run. Replays, false shots, missed transfers and fragmented player IDs remain. Independent generalization is unmeasured. Reproduce with `python -m scripts.t1_clean_scan`, `python -m scripts.t1_match_visual`, `python -m scripts.t1_rebuild_match` and `python -m scripts.check_t1_fusion`. 110 Python tests, 15 Chrome tests and the frontend build passed. See [results, tests and limitations](cv_test_t1.md).
+
+## Previous unified match playback · 2026-12-29
+
+[Open the recording at 8 minutes](http://127.0.0.1:5173/computer-vision?clip=tottenham_arsenal_long&t=480). A single 51:39 timeline now serves all 87 enhanced windows with match-wide Ask, event jumps and stats. T1 estimated 54 completed passes, 19 shots and 230.52 seconds of direct control. The 423 cross-boundary links left 6,053 distinct track fragments. A player can have several IDs after cuts. See [identity limitations and verification](cv_test_t1.md).
+
+## Earlier Tottenham v Arsenal processing run · 2026-12-29
+
+[Open analyzed footage](http://127.0.0.1:5173/computer-vision?clip=tottenham_arsenal_long&section=tottenham_arsenal_long_023530) · [Run, resume and monitor](cv_test_t1.md)
+
+The 51-minute match now has progressive section analysis alongside the original tracking-only timeline. All 87 gameplay sections are complete, including the enhanced ball scan. The run reused cached detections and produced 83,783 mapped frames across 86,722 gameplay frames, or 96.61% pitch coverage. Player and team assignments reset between sections. Full-match accuracy and final event totals remain unverified. The API, pitch, pass navigation and focused Ask passed live checks.
+
+## T1 player questions and ball recovery · 2026-12-28
+
+[Inspect a recovered Giroud ball](http://127.0.0.1:5173/computer-vision?clip=giroud&t=12.8) · [Ask about Southampton #16](http://127.0.0.1:5173/computer-vision?clip=southampton&t=20.43) · [Full results, missed frames and commands](cv_test_t1.md)
+
+Select a player on the video or pitch, then use **Ask TactiqAI** under the player controls. Questions and replays follow the current track. The local interpreter was tested on all 23 short clips. Cloud providers are optional and were not called. T1 uses model estimates. The pre-annotated SoccerTrack analytics are unchanged. The original recording list was identical after restart, with 16 recordings reported by `/ready`. The Azure profile now checks migrated assistant evidence against verified manifest sizes and SHA-256 hashes.
+
+- **Giroud** gained 70 frames with detector boxes, from 247/450 (54.89%) to 317/450 (70.44%). With estimates, positions cover 389/450 frames (86.44%). Selected centers matched 25/31 visible human references, up from 11/31. All six remaining misses lacked a nearby candidate across the saved scans.
+- **23 short clips** gained 129 detection frames, from 6,269/7,827 (80.09%) to 6,398/7,827 (81.74%). With estimates, coverage reached 92.88%. On 437 mixed development frames, selected centers matched 387/420 visible balls within 1% of the frame diagonal, up from 372/420. This is a sparse development check. Continuous tracking, box overlap and event accuracy need independent review.
+- **Updated event estimates** include 55 completions, two interceptions, 22 shots, 21 possible goals and 2,501 frames of direct control. Southampton and Team Goal each retain nine Team B completions and zero interceptions.
+- **[Tottenham v Arsenal](http://127.0.0.1:5173/computer-vision?clip=tottenham_arsenal_long&t=480)** is ready with 154,954 frames and 1,298,297 player boxes. The earlier manifest mismatch is resolved. Player sightings and ball coverage are available. Long-match pitch maps and event statistics remain unavailable. The initial timeline download is large.
+
+Run `python -m scripts.verify_t1_library --ball-report` to score cached exports. To regenerate, run `python -m scripts.rescan_t1_ball --wide`, `python -m scripts.publish_t1_library --refresh-ball` and `python -m scripts.verify_t1_library` with the existing CV runtime. The frozen M32 detector processed 1,275 high-resolution windows. All 23 exports verified. Python passed 173 tests with one optional video skip. The build, 191 frontend unit tests and 14 Chrome tests passed.
+
+## Earlier T1 passes, possession and shots run · 2026-12-28
+
+[Southampton finish](http://127.0.0.1:5173/computer-vision?clip=southampton&t=20.43) · [Team Goal finish](http://127.0.0.1:5173/computer-vision?clip=team_goal&t=19.09) · [Per-clip event table and commands](cv_test_t1.md)
+
+Reprocessed all 23 short Computer Vision clips using cached T1 detections and the original previews. Southampton and Team Goal each report **nine Team B completions, zero interceptions and one shot flagged as a possible goal**. The two totals supplied by the reviewer were development checks. The same rules ran across all clips.
+
+- The 8,051-frame library has 52 completed passes, two interception candidates, 22 shot candidates across 22 clips and 21 possible goals. The previous export had 28 completions, 21 interceptions and 12 shots. The follow-up check tracks small moving objects against the net and rejects cutbacks that return to play. M33 09:32–09:39 ends before a measurable shot flight. M28 05:23–05:36 ends during a shot. Gold outlines show the estimated goal mouth. Only image-space evidence can support a possible goal. No official score is inferred.
+- There are 2,437 direct control frames and 35 linked returns. Unnumbered team-player control frames fell from 35 to 10. A tilde marks a temporary ID. The tracker uses nearby players’ displacement when recovering a missing track. Ambiguous identities and same-kit crossings remain difficult.
+- The contact filter suppressed 59 frames locked to penalty marks and chose 272 alternate detector boxes. It retained 6,102 selected observations across 7,827 eligible frames. On mixed development labels, selected centers matched 372 of 420 visible balls, versus 369 before filtering. Continuous event accuracy needs independent labels. Pre-annotated analytics and model weights are unchanged.
+- Run `python -m scripts.publish_t1_library --refresh-possession`, `python -m scripts.verify_t1_library` and `python -m scripts.check_t1_continuity` from the repository root with the existing CV runtime. The frontend build, 191 unit tests and 13 Chrome tests passed. Python had 125 passes and one skip. The separate Tottenham recording was excluded from these numbers.
+
+
+## T1 short-clip upgrade · 2026-12-27
+
+[Open Computer Vision](http://127.0.0.1:5173/computer-vision) · [Results, examples and full commands](cv_test_t1.md)
+
+Regenerated and verified the 23 short clips using the existing M32 detector inside T1. Of 7,827 gameplay frames, 6,269 have detector boxes (80.09%, previously 78.63%) and 7,068 have a position including estimates (90.30%, previously 89.41%). Local zoom recovered 83 more boxes and reverse-time inference recovered 32. Pitch coverage increased from 7,740 to 7,813 frames (99.82%), including 1,651 estimated poses. Motion-adjusted map jumps above 3 m went from ten to zero. Fourteen frames still lack a reliable fit.
+
+Selected players now have separate estimated positions across supported gaps. Two player returns were added and two were declined, leaving 32 linked returns. In a simulated 0.4 s dropout, 5,443 of 5,590 gaps were reconstructed with a median foot error of 0.0484 player heights. The transfer verifier checks separation and directional motion through brief obstructions. It reported 28 completed passes and 21 interceptions, with observed-frame counts on the video. Player and ball estimates do not create control.
+
+The sparse development checks matched 369 of 420 visible ball centres, up from 367. Only 9 of 19 reviewed ball estimates matched. Continuous identity, pass and pitch accuracy remain unverified. Next review Giroud losses, player crossings and changed pass endpoints. The separate long match and production SoccerTrack analytics were unchanged.
+
+From the project root with the CV Python environment, run `python -m scripts.rescan_t1_ball --reverse`, `python -m scripts.rescan_t1_ball --local`, `python -m scripts.publish_t1_library --refresh-occlusions`, `python -m scripts.verify_t1_library` and `python -m scripts.check_t1_continuity`. The verifier decoded all 8,051 frames in each video set. The targeted suite passed 113 Python tests with one optional local-video skip, 191 frontend tests and 10 Chrome tests. The frontend build and Python lint checks passed.
+
+## T1 player recovery and roster numbers · 2026-12-23
+
+Across 23 regenerated short clips T1 linked 32 additional returns after gaps and removed a false pass in Team Goal. The viewer and annotated downloads use up to 11 fixed numbers per team. Internal tracks fell from 1,078 to 1,046. Of team-classified boxes, 93.35% received a number. This measures assignment coverage. Continuous identity accuracy remains unknown. [Examples, verification and reproduction](cv_test_t1.md).
+
+## T1 Computer Vision · 2026-12-23
+
+Refreshed and verified 23 short clips. The new same-team crossing check corrected one visually inspected ID swap in Giroud. Across 7,827 gameplay frames, ball coverage with detector boxes rose from 78.31% to 78.63%, or 88.05% to 89.41% with estimates. Pitch coverage rose from 97.01% to 98.89% with 147 extra marking-supported estimates. Continuous identity and position accuracy remain unmeasured. The full-match job was excluded. [Examples, limitations, commands and checks](cv_test_t1.md).
+
+## M34 — continuous tracking review ready — 2026-12-18
+
+### Full-match Computer Vision run started 2026-12-19 · completed
+
+The registered Azure `tottenham_arsenal_long` recording is now included in the
+Computer Vision catalog. It is a 1280×720, 50 fps, 154,954-frame recording
+(approximately 51.6 minutes). Its T1 player and ball export is available under
+`outputs/t1/library/tottenham_arsenal_long/`. The source is under
+`outputs/full_cv/tottenham_arsenal_long/`.
+
+### M34 review windows
+
+All seven M33 clips have verified five-second review windows. Start with the
+125-frame pilot at `/?review=m34`. The initial benchmark has 375 development
+frames, including the pilot, and 125 sealed frames. An additional 375 frames
+are staged. The local review supports native-coordinate boxes, visibility,
+frame stepping, explicitly confirmed suggestions and interpolation, and
+automatic saving. The failure dashboard includes the exact Kalman decision
+for each retained candidate.
+
+The frozen replay reproduced the saved M33 tracks. On the 375 development
+frames, fine-tuned M32 reported 91 lost frames. At 76 of these frames it had
+candidates and all fell short of the 0.65 reacquisition requirement. Human
+accuracy remains pending at 0 reviewed frames. Reacquisition is the first
+hypothesis to test with those labels. The fixture audit corroborated three
+matches and retains diagnostic provenance for all windows.
+[M34 metrics, visual evidence, commands, and limitations](cv_ground_truth_tracking_m34.md).
+
+## M33 — seven Azure clips evaluated; accuracy not yet measurable — 2026-12-17
+
+M33 evaluated the frozen M30 baseline and both M32 checkpoints on seven
+receipt-pinned Azure clips (1,775 frames at 1920×1080 and 25 FPS). The M32
+fine-tuned checkpoint had 82.99% top-5 candidate coverage and 23.49% linked-path
+coverage. Its tracker reported loss on 35.04% of frames, with a longest gap of
+148 frames. Ball accuracy remains unmeasured pending independent human labels.
+
+The **CV Lab** player at `/?evaluation=m33` presents all seven original clips
+with seek-synchronized ball trails and 23,514 YOLOX-S person boxes across 1,775
+frames. The overlay distinguishes detected, predicted, interpolated and lost
+states. Player identifiers are temporary image-space tracks. The 21 original
+comparison exports remain on disk.
+[M33 per-video results, commands, and limitations](cv_independent_video_evaluation_m33.md).
+
+## M32 — expanded human-only 960×540 experiments running — 2026-12-06
+
+M32 consolidated **483** durable human annotation records, retaining **465** after withholding **nine conflicting duplicate source-frame groups (18 records)** rather than selecting between inconsistent human labels silently. It uses **421 visible** and **44 confirmed-absent** rows; all uncertain observations, unverified Gemini proposals and protected Giroud are excluded. The clip-disjoint preliminary split has **432 training / 33 validation** rows and zero shared temporal input frames, but it is not match-disjoint generalization because several source identities remain unconfirmed. The first overfit diagnostic failed (F1 0.476) and is retained. The corrected explicit 8-M31/8-legacy resolvable-box plumbing gate passed at 960×540: **1.000 precision, 1.000 recall, 1.000 F1, 0.740 mean IoU and 4.06 native-pixel center error**. The completed ImageNet run selected epoch 11: **1.000 precision, 0.606 recall, 0.755 F1 and 0.480 IoU**. The completed M30-initialized comparison selected epoch 1 and is better: **0.958 precision, 0.697 recall, 0.807 F1, 0.492 IoU, 3.31 native-pixel center error and 10.03 FPS**. Both ran 24 epochs through validation-based stopping, and neither meets M32's recall/F1/IoU targets; neither is promoted or served. MPS was unavailable. Gemini remains paused and no pseudo-labels were used. [M32 audit, complete preliminary comparison and limitations](cv_expanded_training_m32.md).
+
+## M31 — broadcast-gameplay calibration queue open; pseudo-label gate not met — 2026-12-06
+
+M31 completed ETag/SHA-256-pinned reads of permitted Azure footage and created **1,000** native-dimension candidates with exact `t-2`, `t-1`, `t` context: 700 temporally spaced long Tottenham–Arsenal frames and 20 from each of 15 other non-Giroud recording units. The **180**-frame review queue is complete and serves **180 / 180 broadcast-gameplay frames**. Ten conservatively screened `uncertain` rows were curated to broadcast gameplay at the user's request; the prior screen evidence, Gemini proposals and all human revisions remain in the manifest history. Gemini has **287 / 1,000** recorded calls, **184** schema-valid boxes and **$4.505034** estimated standard cost; all 180 review proposals are complete. The latest report has **180 / 180 human corrections and zero remaining questions**. The 0.9–1.0 confidence band has only **62 / 133 (46.62%)** full-box matches, so no confidence band passes the **≥95%** gate and zero pseudo-labels are accepted automatically. Human corrections remain authoritative. No M31 training, serving-model change or Azure write occurred. Only Tottenham–Arsenal has confirmed match identity, so M31 does not create a valid match-disjoint test. [M31 implementation, actual counts, commands, tests and limitations](cv_dataset_expansion_m31.md).
+
+## M30 — high-resolution optimization completed; no model promoted — 2026-12-01
+
+M30 verified that M29's 160×96 direct resize collapsed many balls to 1–3 model pixels and distorted mixed source aspect ratios, explaining its 0.0 IoU. The new M30 runner preserves aspect ratio through letterboxing, uses native-coordinate inverse mapping, excludes Gemini labels, and passed the all-data duplicate/temporal-leakage audit: 315 human rows, zero exact duplicate images/recording-frames, 298 clip-disjoint train rows and 17 validation rows with zero shared temporal inputs. 16-sample overfit gates passed at both 640×360 (F1 1.000, IoU 0.774) and 960×540 (F1 1.000, IoU 0.793). The completed 640×360 run selected epoch 15: **78.57% precision, 64.71% recall, 70.97% F1 and 0.437 IoU**. The completed 960×540 run selected epoch 35: **100.00% precision, 58.82% recall, 74.07% F1, 0.512 IoU and 2.93 native-pixel mean center error**. It improves localization and F1 over 640×360, but recall falls and it took 138.0 CPU minutes; neither run reaches the 80% precision/recall/F1 promotion target. M30 raw/tracked full-clip diagnostic videos are generated locally, but no checkpoint is served or promoted. [M30 audit, root cause, commands and completed experiment evidence](cv_training_optimization_m30.md).
+
+## M29 — preliminary clip-disjoint M26 training completed; not promoted — 2026-11-29
+
+M29 uses **all** retained latest human ball decisions: 216 from the prior M22/M25 inventory, 48 completed M27 decisions and 60 completed M28 decisions—**324 total** (300 visible, 15 confirmed not visible, nine uncertain; 315 eligible for fitting). Every latest M27/M28 decision has valid native box/state semantics and ordered past-only three-frame context. Both M27 and M28 review batches are complete.
+
+The unchanged M26 ResNet-18/FPN loaded verified ImageNet ResNet-18 weights and completed a human-only preliminary experiment: 298 clip-disjoint training rows, 17 clip-disjoint validation rows, zero shared temporal input frames, no Gemini pseudo-labels. Two epochs trained the modified input/FPN/heads with the remaining backbone frozen; four then fine-tuned layers 3–4 at lower learning rate. Epoch 6 selected by validation loss: **0.14066 loss, 31.25% precision, 29.41% recall, 30.30% F1, 11.82 CPU FPS** (5 TP, 11 FP, 12 FN at fixed threshold 0.25). Its box IoU is 0.0, so the model is not suitable for serving. A 17-frame annotated validation video and loss curve were generated locally. This is not independent generalization: existing provenance still identifies only Tottenham–Arsenal as an original match. The 500-review target, identified-match diversity and Gemini calibration are future expansion/evaluation goals, not blockers to this explicitly preliminary run. No serving change or promotion occurred. [Full M29 report, commands and artifacts](cv_training_evaluation_m29.md).
+
+Run the evidence-only gate with `.venv/bin/python -m scripts.audit_cv_m29`. It uses all retained human data and never trains as a side effect.
+
+## M28 — M26 + Gemini dataset expansion is in progress — 2026-11-29
+
+### Verified source import
+
+The user-authorized YouTube source `ZOlPfrLRV4A` was downloaded with an isolated current extractor, then only the six requested intervals (01:05–01:21, 02:03–02:16, 02:51–03:05, 03:33–03:55, 04:24–04:43 and 05:23–05:36) were re-encoded and uploaded create-only to `soccertrack-v2`. Each upload received an ETag-pinned full SHA-256 readback verification. The verified total is **six clips, 2,425 frames at 1920×1080/25 FPS, 67,283,274 bytes**. The public-safe source registry is `configs/training/cv_m28_youtube_sources.json`; the Azure blob receipt remains ignored locally.
+
+These are six recording units from **one** source video with unknown underlying-match identity. They improve visual and review coverage, but do not count as six independent matches, ground-truth labels, validation data, or a basis for model promotion.
+
+### Current dataset-generation run
+
+`scripts/prepare_cv_m28_review.py` created **60 distinct M28 review windows**: ten source-time-diverse windows from each Azure clip. Every window has exact stored past-only `t-2`, `t-1`, `t` frames. The current one-epoch M26 development checkpoint supplied a raw proposal for **all 60** windows; these are explicitly marked as uncalibrated model proposals, never labels.
+
+Gemini 3.1 Pro completed all **60/60** initial structured temporal proposal requests, with **44** valid Gemini box proposals and recorded estimated standard usage of **$0.99198**. After the reported partial-ball-box issue, eight full-outer-edge correction requests were recorded; the 75-response cache has $1.252128 estimated cumulative standard usage. All **60 M28** frames are now human reviewed. Gemini output remains provenance, never an automatic label.
+
+### What happens next
+
+1. Add permitted, independently identified normal-broadcast footage from at least nine additional original matches. Existing material has only one identified match (Tottenham–Arsenal); the M22 short clips and both YouTube sources have unknown match identity.
+2. Add 176 more human-reviewed, time-diverse frames to reach 500, preserving native boxes and temporal context.
+3. Calibrate Gemini on held-out human evidence before any pseudo-label acceptance. No confidence threshold will auto-accept raw Gemini output.
+4. Re-audit duplicate/temporal integrity and create valid whole-match partitions before independent M29 evaluation or promotion. No model may be served without a valid match-level holdout.
+
+### Commands
+
+```sh
+# Continue or resume Gemini proposals from cache
+/Users/greatabhieyighan/Library/Caches/TactiqAI/backend-m17/bin/python -m scripts.prepare_cv_m28_review gemini
+
+# Recreate the current human-only M27 audit snapshot
+# (M28 rows are added only after their completed reviews are ingested.)
+/Users/greatabhieyighan/Library/Caches/TactiqAI/backend-m17/bin/python -m scripts.audit_cv_m27
+
+# Start the API and frontend review environment
+scripts/start_backend_m23.sh
+npm --prefix frontend run dev
+```
+
+M28 has **not** run another training epoch, selected a model, changed serving, or promoted a checkpoint.
+
+## M27 — historical pre-completion snapshot; superseded by M29 audit above — 2026-11-29
+
+The completed M27 audit now contains **264** latest human-reviewed frames (243 visible, 15 confirmed not visible, six uncertain; 258 eligible) and **zero** unreviewed M27 batch frames. Its source integrity check passes, with zero exact duplicates and 122 nearby pairs. The paragraph below records the earlier five-review snapshot and must not be used as the current total.
+
+M27 now audits and exports the existing human evidence through `src/vision/dataset27/audit.py` and `scripts/audit_cv_m27.py`; it reuses the M22 consolidated human rows, M25 latest-revision semantics, three-frame past-only contexts and existing M26 source registry. The real audit reports **221 unique human-reviewed source frames**: **208 visible, 12 confirmed not visible and one uncertain**. It finds zero exact duplicate source frames/images, but **122 pairs within two source frames**, so later sample selection must not treat neighbouring frames as independent.
+
+By recording unit: test_match 62, team_goal 61, southampton 61, identified Tottenham–Arsenal 32, and one unknown M26 YouTube clip 5. The six M26 Azure clips contain 1,700 source frames; **43 prepared M27 frames remain unreviewed**. A new M27 review batch is ready at [the local review page](http://127.0.0.1:5173/?review=m25&dataset=m27): **48 frames**, eight per M26 unit, with past-only context. It contains 121 M22 suggestions across 45 frames and Gemini 3.1 Pro suggestions for all 43 frames that were unreviewed when Gemini ran; 29 Gemini proposals are valid boxes. Five already-saved human M27 reviews were preserved. Recorded Gemini usage is **$0.217174**; no M27 spending ceiling is configured. Suggestions remain suggestions. The live backend exposes it successfully (`/health`, `/ready`, batch list and M27 batch all returned 200). Only Tottenham–Arsenal has recorded independent match identity; the three historic M22 source clips and the M26 source video are explicitly unknown rather than guessed. The match-level train/development/sealed-test split is therefore correctly **blocked**: one identified group exists, at least three are required (five targeted). The human-only temporal export now has **220 eligible rows**, but is not approved for a valid cross-match fitting/evaluation experiment. [M27 audit, counts, commands and required next sources](cv_dataset_expansion_m27.md).
+
+Verification: **29 focused M25/M26/M27 backend tests passed**, the frontend production build passed, and an actual M27 review image was served as a 1920×1080 PNG (HTTP 200). Saved M27 reviews are now in the audit; unreviewed frames remain excluded.
+
+**Explicit development fit, not evaluation:** one CPU-only M26 epoch was completed at a fixed 96×160 input view on the 220 eligible human rows. It ran 110 steps in 13.78 seconds, with mean total training loss **0.203766** (heatmap 0.171888, offset 0.099094, size 0.219688). The local checkpoint remains ignored and unregistered. There is **no validation/test score, baseline comparison, selection, serving change or promotion**. The match-level split stays blocked and M26 is not ready for a valid training/evaluation experiment.
+
+## M26 — six CV recordings run; cross-match experiment blocked — 2026-11-29
 
 M26 completed a read-only CourtVision source/license audit (MIT, commit `581f67e82c9e271751baffb62046cee4e1e94902`) and implemented a **separate, isolated** soccer research package: past-only FPS-aware RGB/motion inputs, heatmap/sub-cell-offset/size model definition, human-label masking, camera-motion-aware candidate linking, conservative Kalman tracking, provenance-preserving interpolation, evaluation metrics and qualitative-panel tooling. It uses no CourtVision code, weights, data, basketball/rim logic, gravity model or 3D reconstruction. It has no serving or canonical-analytics integration.
 

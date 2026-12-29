@@ -47,6 +47,48 @@ class T1LibraryTests(unittest.TestCase):
         app.include_router(create_router(authorize, self.root))
         self.client = TestClient(app, headers={"Authorization": "Bearer authorized"})
 
+    def test_fusion_serves_one_checked_source_and_rejects_stale_video(self):
+        import hashlib
+
+        (self.root / "index.json").write_text(json.dumps([dict(self.item, group="Full match")]))
+        folder=self.folder/"fusion"
+        folder.mkdir()
+        video=folder/"video.mp4"
+        video.write_bytes(b"clean")
+        sha=hashlib.sha256(b"clean").hexdigest()
+        (folder/"ready.json").write_text(json.dumps(dict(player_source_sha256="abc", source_sha256=sha,
+            bytes=5,summary=dict(self.summary,clean_fusion=True,unified=True))))
+        for name in ("index","sightings"):
+            (folder/f"{name}.json").write_text(json.dumps(dict(source_sha256=sha)))
+        url="/cv/t1/match/"
+        self.assertEqual(self.client.get(url+"summary").json()["sha256"],sha)
+        self.assertEqual(self.client.get(url+"video.mp4",headers={"Range":"bytes=1-3"}).content,b"lea")
+        self.assertEqual(self.client.get(url+"unified/index").json()["source_sha256"],sha)
+        self.assertEqual(self.client.get(url+"tracks.json").status_code,404)
+        video.write_bytes(b"stale")
+        self.assertEqual(self.client.get(url+"summary").json()["status"],"error")
+        self.assertEqual(self.client.get(url+"video.mp4").status_code,503)
+
+    def test_sections_are_match_scoped_and_source_checked(self):
+        parent = dict(self.item, group="Full match")
+        (self.root / "index.json").write_text(json.dumps([parent]))
+        section = dict(self.item, id="match_000000", group="Match section",
+                       offset=0, parent_sha256="abc")
+        manifest = self.folder / "sections.json"
+        for source, status in (("abc", 200), ("wrong", 503)):
+            manifest.write_text(json.dumps(dict(source=source, total=1, clips=[section])))
+            result = self.client.get("/cv/t1/match/sections")
+            self.assertEqual(result.status_code, status)
+            self.assertEqual(len(self.client.get("/cv/t1/catalog").json()["clips"]), 1)
+            if status == 200:
+                self.assertEqual(result.json()["clips"], [section])
+                self.assertEqual(self.client.get("/cv/t1/match_000000/summary").json()["status"], "pending")
+
+    def test_match_sections_cover_every_frame_once(self):
+        from scripts.analyze_t1_match import sections
+        spans = list(sections({"fps":50, "frames":3200}, {1300, 1301}))
+        self.assertEqual(spans, [(0,1301), (1301,2801), (2801,3200)])
+
     def test_allowlisted_authorized_media_and_range(self):
         self.assertEqual(
             self.client.get(

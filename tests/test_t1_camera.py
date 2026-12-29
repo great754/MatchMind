@@ -14,6 +14,31 @@ def sequence(count):
 
 
 class CameraRecoveryTests(unittest.TestCase):
+    def test_markings_resolve_divergent_views_without_overwriting_landmarks(self):
+        for mode in ("supported", "ambiguous", "conflicting"):
+            rows = sequence(5)
+            other = np.eye(3)
+            other[0, 2] = 22
+            rows[4]["pitch"] = mapping((other, "landmarks"), 105, 68)
+            for row in rows:
+                row["players"] = [{"foot": [x, 40]} for x in range(10, 80, 10)]
+            marks = {"Side line top": [[x, 0] for x in np.linspace(0, 1, 40)]}
+            if mode != "ambiguous":
+                marks["Middle line"] = [[0.5, y] for y in np.linspace(0, 1, 40)]
+            lines = {"2": marks}
+            if mode == "conflicting":
+                lines["3"] = {
+                    **marks,
+                    "Middle line": [[0.5 - 22 / 105, y] for y in np.linspace(0, 1, 40)],
+                }
+            recover(rows, [None] + [np.eye(3)] * 4, 105, 68, 25, markings=lines)
+            self.assertEqual(rows[4]["pitch"]["source"], "landmarks")
+            if mode == "supported":
+                self.assertEqual(rows[2]["pitch"]["assumption"], "marking_support")
+                self.assertEqual(rows[2]["pitch"]["anchor"], 0)
+            else:
+                self.assertIsNone(rows[2]["pitch"])
+
     def test_measured_motion_direction_and_native_scale(self):
         rng = np.random.default_rng(48)
         image = rng.integers(0, 256, (540, 960, 3), dtype=np.uint8)

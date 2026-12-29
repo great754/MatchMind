@@ -6,8 +6,8 @@ import cv2
 import numpy as np
 from scipy.optimize import least_squares
 
-from src.vision.world.pitch_geometry import PitchGeometry
 from src.vision.world.field_motion import field_image
+from src.vision.world.pitch_geometry import PitchGeometry
 
 FIELD = PitchGeometry()
 
@@ -58,7 +58,7 @@ def camera(params):
     )
 
 
-def fit(groups):
+def fit(groups, *, multistart=False):
     """Fit a broadcast camera to TVCalib line and arc pixels at 960 x 540."""
     lines, arcs = [], []
     for name, raw in groups.items():
@@ -129,8 +129,17 @@ def fit(groups):
         else (86 if side > 0 else 19)
     )
     fits = []
-    for distance, focal in [(94, 1.1), (110, 1.65)]:
-        start = [target, 34.0, focal, 52.5, distance, 22.0, 0.0]
+    seeds = [(target, 34, 94, 1.1), (target, 34, 110, 1.65)]
+    if multistart:
+        # Off-centre broadcasts can trap a centre-field start in a local
+        # minimum. Try both orientations and different touchline depths.
+        seeds += [
+            (x, y, d, z)
+            for x in (38, 67)
+            for y, d, z in ((24, 86, 1.5), (28, 90, 1.6), (40, 85, 1.4), (44, 88, 1.5))
+        ]
+    for aim_x, aim_y, distance, focal in seeds:
+        start = [aim_x, aim_y, focal, 52.5, distance, 22.0, 0.0]
         res = least_squares(
             objective,
             start,
@@ -147,9 +156,9 @@ def fit(groups):
         # warp around the camera solution when enough markings are present.
         if len(lines) + len(arcs) >= 5 or len(lines) >= 3 and arcs:
 
-            def refine(delta):
+            def refine(delta, base=h):
                 warp = np.eye(3) + np.r_[delta, 0].reshape(3, 3)
-                return np.r_[residuals(h @ warp, train).ravel(), delta * 25]
+                return np.r_[residuals(base @ warp, train).ravel(), delta * 25]
 
             delta = least_squares(
                 refine, np.zeros(8), loss="soft_l1", f_scale=4, max_nfev=40
@@ -157,6 +166,8 @@ def fit(groups):
             h = h @ (np.eye(3) + np.r_[delta, 0].reshape(3, 3))
         held = abs(residuals(h, check))
         good = np.median(held, axis=1) < 10
+        if multistart and not good.all():
+            continue
         if good.sum() < max(3, len(held) - 1) or not good[: len(lines)].any():
             continue
         if good.sum() < 4 and not good[len(lines) :].any():
@@ -166,12 +177,17 @@ def fit(groups):
         if np.linalg.det(h) / (h[2] @ [0.5, 0.7, 1]) ** 3 <= 0:
             continue
         if footprint(h, 1, 1) is not None:
-            fits.append((res.cost, h))
-    if len(fits) != 2:
+            fits.append((float(held.mean()) if multistart else res.cost, h))
+    if len(fits) < (3 if multistart else 2):
         return None
     grid = np.array([[[x, y] for x in (0.2, 0.5, 0.8) for y in (0.35, 0.55, 0.8)]])
-    a, b = [cv2.perspectiveTransform(grid, h) for _, h in fits]
-    if np.quantile(np.linalg.norm(a - b, axis=2), 0.9) > 3:
+    fits.sort(key=lambda pair: pair[0])
+    projections = [cv2.perspectiveTransform(grid, h) for _, h in fits]
+    agree = [
+        np.quantile(np.linalg.norm(p - projections[0], axis=2), 0.9) <= 3
+        for p in projections
+    ]
+    if sum(agree) < (max(3, len(fits) * 0.6) if multistart else 2):
         return None
     return min(fits, key=lambda f: f[0])[1]
 
@@ -272,4 +288,4 @@ def mapping(solution, width, height):
     h = h / (h[2] @ [width / 2, height * 0.8, 1])
     if not np.isfinite(h).all() or np.linalg.det(h) <= 0:
         return None
-    return dict(h=h.flatten().tolist(), region=region, source=source)
+    return {"h": h.flatten().tolist(), "region": region, "source": source}

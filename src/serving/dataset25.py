@@ -24,6 +24,13 @@ def create_router(authorize,root='outputs/m25/dataset_v1'):
     collections={'pilot':(root,'pilot_20.json','Initial Gemini Flash-Lite pilot')}
     if root == Path('outputs/m25/dataset_v1'):
         collections['pro']=(root.parent/'dataset_v2','pro_20.json','Gemini 3.1 Pro + M22 review batch')
+        # M27 deliberately reuses this review contract and append-only store;
+        # it is a separate collection, never a relabelled M25 batch.
+        collections['m27']=(Path('outputs/m27/youtube_v1'),'m27_youtube_48.json','M27 six-clip human review')
+        collections['m28']=(Path('outputs/m28/youtube_v1'),'m28_youtube_60.json','M28 M26 + Gemini temporal review')
+        # M31 stores one thousand candidates but deliberately exposes only its
+        # preselected representative human-review slice through this UI.
+        collections['m31']=(Path('outputs/m31/large_v1'),'m31_large_1000.json','M31 representative Gemini calibration review')
     def selected(dataset):
         if dataset not in collections:raise HTTPException(404,'Unknown M25 dataset')
         return collections[dataset]
@@ -31,7 +38,13 @@ def create_router(authorize,root='outputs/m25/dataset_v1'):
         try:
             dataset_root,manifest,_=selected(dataset)
             value=json.loads((dataset_root/manifest).read_text())
-            if value['schema_version'] not in {'cv-m25-pilot-v1','cv-m25-pro-v1'} or not value['frames'] or len(value['frames'])>20:raise ValueError()
+            allowed={'cv-m25-pilot-v1','cv-m25-pro-v1','cv-m27-youtube-review-v1','cv-m28-youtube-review-v1','cv-m31-large-gemini-dataset-v1'}
+            max_frames=1000 if dataset=='m31' else 60 if dataset=='m28' else 48 if dataset=='m27' else 20
+            if value['schema_version'] not in allowed or not value['frames'] or len(value['frames'])>max_frames:raise ValueError()
+            if dataset=='m31':
+                review=[row for row in value['frames'] if row.get('review_batch')=='m31_representative_180']
+                if not 150<=len(review)<=200:raise ValueError()
+                value={**value,'frames':review}
             shot_file=dataset_root/'shot_revisions.json'
             if shot_file.exists():
                 latest={r['frame_id']:r for r in json.loads(shot_file.read_text())}

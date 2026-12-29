@@ -8,7 +8,7 @@ from src.vision.intelligent23.inputs import write
 from src.vision.events.passes import signature
 
 ROOT=Path('outputs/m25/dataset_v1')
-PROMPT='Examine this entire football broadcast frame. Locate the actual football used in the match. Return a tight box_2d in [ymin,xmin,ymax,xmax], normalized 0..1000. Do not label boots, socks, advertising, spectators or markings. If hidden or uncertain return ball_visible false, box_2d null, uncertain true; do not guess from player gaze or expected trajectory. Return JSON only.'
+PROMPT='Examine this entire football broadcast frame. Locate the actual football used in the match. Make sure that the football is on the pitch, and not outside the lines of the pitch. Return a tight box_2d in [ymin,xmin,ymax,xmax], normalized 0..1000. Do not label boots, socks, advertising, spectators or markings. If hidden or uncertain return ball_visible false, box_2d null, uncertain true; do not guess from player gaze or expected trajectory. Return JSON only.'
 SCHEMA={'type':'object','properties':{'ball_visible':{'type':'boolean'},'box_2d':{'type':['array','null'],'items':{'type':'number'}},'uncertain':{'type':'boolean'}},'required':['ball_visible','box_2d','uncertain'],'additionalProperties':False}
 
 

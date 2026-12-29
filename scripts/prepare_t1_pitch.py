@@ -150,7 +150,9 @@ def publish(clip, recompute_motion=False):
         solutions, markings = original(clip, cuts), None
     else:
         solutions, markings = estimate(clip, frames)
+    result["pitch_cuts"] = sorted(cuts)
     for frame, solution in zip(frames, solutions, strict=True):
+        frame.pop("pitch_prior", None)
         frame["pitch"] = (
             mapping(solution, clip["width"], clip["height"])
             if frame["eligible"]
@@ -173,6 +175,13 @@ def publish(clip, recompute_motion=False):
         cuts,
         markings,
     )
+    if "kits" in result["summary"]:
+        from scripts.publish_t1_library import check_movie, refresh_tracking
+        from scripts.run_t1 import export
+
+        refresh_tracking(
+            result, clip, path.with_name("video.mp4"), teams=False, rescan=False
+        )
     count = sum(bool(f["pitch"]) for f in frames)
     estimated = sum(
         f["pitch"] is not None and f["pitch"]["source"] == "estimated" for f in frames
@@ -189,6 +198,13 @@ def publish(clip, recompute_motion=False):
         estimated,
         flush=True,
     )
+    if "kits" in result["summary"]:
+        export(path.with_name("video.mp4"), result, path.parent, clip)
+        check_movie(path.with_name("tracking.mp4"), clip)
+        write(
+            path.with_name("ready.json"),
+            {"source_sha256": clip["sha256"], "summary": result["summary"]},
+        )
     write(path, result)
 
 
@@ -204,6 +220,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     cv2.setNumThreads(3)
     clips = json.loads((ROOT / "index.json").read_text())
+    clips = [c for c in clips if c["group"] != "Full match"]
     if args.clip:
         clips = [c for c in clips if c["id"] == args.clip]
         if not clips:

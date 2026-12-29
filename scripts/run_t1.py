@@ -1,11 +1,12 @@
 """Associate, score output coverage and export a local T1 review video."""
 
 import argparse
-from collections import Counter
-from fractions import Fraction
 import json
 import math
 import subprocess
+from collections import Counter
+from fractions import Fraction
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import cv2
@@ -20,7 +21,8 @@ from scripts.prepare_t1 import (
     source_file,
 )
 from src.vision.t1 import Players, Possession, associate
-from src.vision.t1_occlusion import infer
+from src.vision.t1_evidence import contact_hit, side
+from src.vision.t1_temporal import recover_ball
 from src.vision.temporal26.tracking import BallTrack
 
 
@@ -51,64 +53,70 @@ def analyze(data, preset, clip=CLIP):
         raise ValueError("Incompatible T1 inputs")
     eligible = sum(r["eligible"] for r in rows)
     players = Players(preset)
-    possession = Possession()
+    # Pixel proximity is private support for short ball occlusions only.
+    proximity = Possession()
     selected = associate(rows)
     frames, summary = [], Counter()
     for i, (r, hit) in enumerate(zip(rows, selected, strict=True)):
         people = players.step(r, i / clip["fps"], (clip["width"], clip["height"]))
-        owner = possession.step(people, hit["center"] if hit else None)
+        support = proximity.step(people, hit["center"] if hit else None)
         summary.update(p["team"] for p in people)
         frames.append(
-            dict(
-                frame=i,
-                eligible=r["eligible"],
-                grass=r["grass"],
-                pan=r["pan"],
-                players=people,
-                ball=hit,
-                nearest=possession.nearest,
-                streak=possession.streak,
-                owner=owner,
-            )
+            {
+                "frame": i,
+                "eligible": r["eligible"],
+                "grass": r["grass"],
+                "pan": r["pan"],
+                "players": people,
+                "ball": hit,
+                "candidates": r["candidates"],
+                "nearest": proximity.nearest,
+                "streak": proximity.streak,
+                "proximity_support": support,
+                "owner": None,
+            }
         )
     observed = sum(bool(c) for c in selected)
-    stats = dict(
-        preset=preset,
-        frames=len(rows),
-        fps=clip["fps"],
-        gameplay=eligible,
-        grass_min=min(r["grass"] for r in rows),
-        filtered_frames=[f["frame"] for f in frames if not f["eligible"]],
-        kalman_observed=baseline(rows),
-        observed=observed,
-        coverage=observed / eligible if eligible else None,
-        thresholds={
-            str(t): dict(
-                raw=sum(any(c["score"] >= t for c in r["candidates"]) for r in rows),
-                linked=sum(map(bool, associate(rows, t))),
-            )
+    stats = {
+        "preset": preset,
+        "frames": len(rows),
+        "fps": clip["fps"],
+        "gameplay": eligible,
+        "grass_min": min(r["grass"] for r in rows),
+        "filtered_frames": [f["frame"] for f in frames if not f["eligible"]],
+        "kalman_observed": baseline(rows),
+        "observed": observed,
+        "coverage": observed / eligible if eligible else None,
+        "thresholds": {
+            str(t): {
+                "raw": sum(any(c["score"] >= t for c in r["candidates"]) for r in rows),
+                "linked": sum(map(bool, associate(rows, t))),
+            }
             for t in (0.10, 0.15, 0.25)
         },
-        labels=summary,
-        tracks=len({p["id"] for f in frames for p in f["players"]}),
-        possession_frames=sum(f["owner"] is not None for f in frames),
-        longest_streak=max(f["streak"] for f in frames),
-    )
+        "labels": summary,
+        "tracks": len({p["id"] for f in frames for p in f["players"]}),
+        "possession_frames": sum(f["owner"] is not None for f in frames),
+        "longest_streak": max(f["streak"] for f in frames),
+    }
     result = json_value(
-        dict(
-            summary=stats,
-            frames=frames,
-            source_sha256=clip["sha256"],
-            ball_sha256=BALL_HASH,
-            person_sha256=MODEL_SHA256,
-            threshold=0.15,
-        )
+        {
+            "summary": stats,
+            "frames": frames,
+            "source_sha256": clip["sha256"],
+            "ball_sha256": BALL_HASH,
+            "person_sha256": MODEL_SHA256,
+            "threshold": 0.15,
+        }
     )
-    infer(result, clip)
+    recover_ball(result, clip)
     return result
 
 
 COLORS = {
+    "Team A": (117, 111, 255),
+    "Team B": (255, 211, 87),
+    "Other": (95, 198, 255),
     "Red": (75, 65, 255),
     "Yellow": (55, 240, 255),
     "Referee": (241, 201, 150),
@@ -126,14 +134,43 @@ COLORS = {
 
 
 def paint(image, frame, trail):
+    current = frame.get("on_ball")
+    owner_tag = "?"
+    direct = current and current["basis"] == "control"
+    highlight = (124, 255, 188) if direct else (90, 221, 255)
     for player in frame["players"]:
         x, y, w, h = map(round, player["box"])
-        color = COLORS[player["team"]]
-        owner = player["id"] == frame["owner"]
+        color = COLORS[side(player)]
+        owner = current and player["id"] == current["player_id"]
         cv2.rectangle(
-            image, (x, y), (x + w, y + h), color, 4 if owner else 2, cv2.LINE_AA
+            image,
+            (x, y),
+            (x + w, y + h),
+            highlight if owner else color,
+            4 if owner else 2,
+            cv2.LINE_AA,
         )
-        tag = ("REF " if player["team"] == "Referee" else "") + str(player["id"])
+        prefix = {
+            "Team A": "A",
+            "Team B": "B",
+            "Referee": "REF ",
+            "Other": "-",
+            "Unknown": "?",
+        }.get(side(player), "")
+        number = player.get("roster_number", player["id"])
+        tag = (
+            prefix + str(number)
+            if number is not None
+            else (
+                prefix + "~" + str(player["id"])
+                if player["team"] in ("Team A", "Team B")
+                else prefix
+            )
+        )
+        if player.get("keeper_team"):
+            tag = prefix + " GK"
+        if owner:
+            owner_tag = tag
         cv2.rectangle(image, (x, max(0, y - 22)), (x + 12 * len(tag) + 6, y), color, -1)
         cv2.putText(
             image,
@@ -149,12 +186,12 @@ def paint(image, frame, trail):
             cv2.drawMarker(
                 image,
                 (x + w // 2, y - 37),
-                (50, 255, 155),
+                highlight,
                 cv2.MARKER_TRIANGLE_DOWN,
                 21,
                 4,
             )
-    ball = frame["ball"]
+    ball = contact_hit(frame)
     if not ball:
         trail.clear()
     else:
@@ -183,7 +220,11 @@ def paint(image, frame, trail):
                 cv2.LINE_AA,
             )
     state = "EXCLUDED" if not frame["eligible"] else ("OBSERVED" if ball else "LOST")
-    estimate = frame.get("ball_estimate")
+    if frame.get("contact_ball"):
+        state = "ALTERNATE"
+    elif ball and frame.get("ball_recovery"):
+        state = "RECOVERED"
+    estimate = frame.get("ball_estimate") if "contact_ball" not in frame else None
     if estimate and not ball:
         state = "INFERRED"
         point = tuple(map(round, estimate["center"]))
@@ -201,13 +242,36 @@ def paint(image, frame, trail):
                 cv2.LINE_AA,
             )
         cv2.circle(image, point, 3, (255, 214, 70), -1, cv2.LINE_AA)
-    owner = (
-        f"Possession #{frame['owner']}"
-        if frame["owner"]
-        else f"Proximity {frame['streak']}/40"
-    )
-    if estimate and not ball:
-        owner = f"Near #{estimate['player_id']}"
+    state_name = frame.get("control", {}).get("state")
+    if frame.get("penalty_mark"):
+        state = "MARK FILTERED"
+    shot = frame.get("shot_view")
+    if shot:
+        color = (70, 215, 255)
+        cv2.polylines(
+            image,
+            [np.rint(shot["posts"]).astype(np.int32)],
+            False,
+            color,
+            2,
+            cv2.LINE_AA,
+        )
+        if shot["peak"]:
+            cv2.drawMarker(
+                image, tuple(map(round, shot["peak"])), color, cv2.MARKER_DIAMOND, 32, 2
+            )
+        state = "POSSIBLE GOAL" if shot["goal_candidate"] else "SHOT?"
+    owner = {
+        "free": "Loose ball",
+        "in_flight": "Pass in flight",
+        "out_of_play": "Out of play",
+        "contested": "Contested",
+    }.get(state_name, "No clear owner")
+    if current:
+        label = {"control": "On ball", "candidate": "Likely", "occlusion": "Inferred"}[
+            current["basis"]
+        ]
+        owner = f"{label} {owner_tag}"
     title = f"T1    Frame {frame['frame']:03d}    {state}    {owner}"
     scale = min(1.0, image.shape[1] / 1080)
     cv2.rectangle(
@@ -278,10 +342,36 @@ def run(preset):
     result = analyze(data, preset)
     output = ROOT if preset == "test_match" else ROOT / preset
     output.mkdir(exist_ok=True)
+    from src.vision.t1_possession import apply_possession
+    from src.vision.t1_teams import apply_teams, collect
+
+    # Reuse the verified map for metric evidence when available.
+    path = ROOT / "library" / "test_match" / "tracks.json"
+    if path.is_file():
+        mapped = json.loads(path.read_text())
+        if (
+            mapped["source_sha256"] != CLIP["sha256"]
+            or mapped["summary"]["fps"] != CLIP["fps"]
+        ):
+            raise ValueError("T1 camera provenance mismatch")
+        for f, prior in zip(result["frames"], mapped["frames"], strict=True):
+            if f["frame"] != prior["frame"]:
+                raise ValueError("T1 camera timeline mismatch")
+            f["pitch"] = prior.get("pitch")
+    with TemporaryDirectory() as temp:
+        video = source_file(temp)
+        if preset == "test_match":
+            from src.vision.t1_identity import stabilize
+
+            apply_teams(result, collect(video, result["frames"], CLIP))
+            stabilize(result, CLIP, Path(video))
+            recover_ball(result, CLIP, Path(video))
+        apply_possession(
+            result, CLIP, preview=video if preset == "test_match" else None
+        )
+        export(video, result, output)
     print(json.dumps(result["summary"], indent=2), flush=True)
     (output / "tracks.json").write_text(json.dumps(result, allow_nan=False))
-    with TemporaryDirectory() as temp:
-        export(source_file(temp), result, output)
 
 
 if __name__ == "__main__":
