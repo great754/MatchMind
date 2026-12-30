@@ -12,6 +12,7 @@ from src.analytics.pipeline import team_possession_summary
 from src.analytics.possession import attribute_possession, detect_possession
 from src.analytics.shot_evidence import ShotOptions
 from src.analytics.shots import detect_shots
+from src.vision.t1_carrier import carrier_display
 from src.vision.t1_contacts import refine
 from src.vision.t1_evidence import contact_hit, prepare_contacts, side
 from src.vision.t1_finish import extend_finishes
@@ -42,11 +43,16 @@ def _current_player(frame, row, tracks):
         basis = "control" if direct else "candidate"
     elif row["state"] == "unknown":
         estimate = frame.get("ball_estimate")
-        if not estimate or estimate.get("basis") not in (
-            "carrier",
-            "screened",
-            "proximity",
-            "possession",
+        if (
+            not estimate
+            or estimate.get("carrier_search")
+            or estimate.get("basis")
+            not in (
+                "carrier",
+                "screened",
+                "proximity",
+                "possession",
+            )
         ):
             return None
         pid = estimate.get("player_id")
@@ -249,6 +255,7 @@ def apply_possession(result, clip, *, preview=None, visual=None):
             "team": team,
             "attribution": credit["attribution"],
         }
+        carrier_display(f)
     spells = []
     for owner, group in groupby(frames, key=lambda f: f["owner"]):
         if owner is not None:
@@ -267,4 +274,4 @@ def apply_possession(result, clip, *, preview=None, visual=None):
     if "roster" in result["summary"] or any(
         "roster_number" in p for f in frames for p in f["players"]
     ):
-        number_participants(result, clip["fps"])
+        number_participants(result, clip["fps"], clip)

@@ -185,7 +185,7 @@ def paint(image, frame, trail):
                 21,
                 4,
             )
-    ball = contact_hit(frame)
+    ball = contact_hit(frame) or frame.get("carrier_peak")
     if not ball:
         trail.clear()
     else:
@@ -216,6 +216,8 @@ def paint(image, frame, trail):
     state = "EXCLUDED" if not frame["eligible"] else ("OBSERVED" if ball else "LOST")
     if frame.get("contact_ball"):
         state = "ALTERNATE"
+    elif frame.get("carrier_peak"):
+        state = "CARRIER SEARCH"
     elif ball and frame.get("ball_recovery"):
         state = "RECOVERED"
     estimate = frame.get("ball_estimate") if "contact_ball" not in frame else None

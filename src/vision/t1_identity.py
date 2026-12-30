@@ -549,7 +549,7 @@ def bridge_players(frames, offsets, clip):
     return total
 
 
-def _roster(frames, counts, fps, participants=(), events=()):
+def _roster(frames, counts, fps, participants=(), events=(), clip=None):
     """Reserve one number per supported path for the entire short clip."""
     votes = {team: Counter() for team in TEAMS}
     for f in frames:
@@ -579,11 +579,15 @@ def _roster(frames, counts, fps, participants=(), events=()):
     # a free number after its previous track has left the field of view.
     from src.vision.t1_roster import MatchRoster
 
-    timeline = MatchRoster()
+    timeline = MatchRoster(clip)
+    previous = {}
     for i, f in enumerate(frames):
         timeline.observe({**f, "frame": i})
+        for p in f["players"]:
+            if p.get("roster_number") is not None:
+                previous.setdefault(str(p["id"]), p["roster_number"])
     stats = {"clip_stats": {"events": events}}
-    timeline.assign(stats, roster, participants)
+    timeline.assign(stats, roster | previous, participants)
     roster = stats["roster"]
     for f in frames:
         for p in f["players"]:
@@ -591,7 +595,7 @@ def _roster(frames, counts, fps, participants=(), events=()):
     return roster
 
 
-def number_participants(result, fps):
+def number_participants(result, fps, clip=None):
     frames = result["frames"]
     summary = result["summary"]
     counts = Counter(p["id"] for f in frames for p in f["players"])
@@ -607,7 +611,7 @@ def number_participants(result, fps):
         if pid is not None and n >= max(4, round(0.28 * fps))
     )
     summary["roster"] = _roster(
-        frames, counts, fps, participants, summary["clip_stats"]["events"]
+        frames, counts, fps, participants, summary["clip_stats"]["events"], clip
     )
 
 
@@ -937,7 +941,7 @@ def stabilize(result, clip, preview=None):
     summary.update(
         player_estimates=bridge_players(frames, offset, clip),
         tracks=len(counts),
-        roster=_roster(frames, counts, clip["fps"]),
+        roster=_roster(frames, counts, clip["fps"], clip=clip),
         predicted_returns=len(returns),
         short_tracks=sum(n <= 3 for n in counts.values()),
         longest_streak=max((f["streak"] for f in frames), default=0),

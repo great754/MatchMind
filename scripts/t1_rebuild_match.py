@@ -157,7 +157,7 @@ def aggregate(out, index, ready, results, visual):
     spells = []
     gaps = []
     seen = {}
-    roster = MatchRoster()
+    roster = MatchRoster(CLIP)
     ownership = {}
     for start, events, baseline, color, repairs in results:
         counts["id_repairs"] += repairs

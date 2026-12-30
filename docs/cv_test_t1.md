@@ -1,8 +1,49 @@
 # T1 · Computer Vision tracking, teams and possession
 
-## Player numbers through occlusion and camera movement
+## Carrier search and offscreen player memory
 
-[Watch Giroud #11 at 13.25 s](http://127.0.0.1:5173/computer-vision?clip=giroud&t=13.25&track=62) or [follow #19 in Tottenham–Arsenal at 3:08](http://127.0.0.1:5173/computer-vision?clip=tottenham_arsenal_long&t=188.205&track=463). Ask returned the same player and stats at Giroud frames 331 and 357 and at match frames 9,410 and 9,487. The URL carries an internal track key. The overlay uses 11 numbers per team. A number can be reused after an unrelated track ends. These numbers are estimates and may differ from actual shirt numbers.
+The GitHub tag [t1-player-persistence-v1](https://github.com/great754/MatchMind/tree/t1-player-persistence-v1) marks the preceding export's code at `daa7b47`. The next pass used its existing 23 clips and 51-minute match. The detector weights stayed frozen.
+
+* [Follow A11 at the right edge](http://127.0.0.1:5173/computer-vision?clip=tottenham_arsenal_long&t=1897.445&track=3904). Step past 31:37.44 or select **Player returns** to reach 31:44.14. Track 3904 has 334 missing frames between the two measurements. The linked selection and Ask retained #11 and 16.22 seconds visible before, during and after the gap.
+* [Inspect the carrier search at 1:12.24](http://127.0.0.1:5173/computer-vision?clip=tottenham_arsenal_long&t=72.245&track=155). Yellow indicates a candidate supported by the image. [Southampton at 18.79 seconds](http://127.0.0.1:5173/computer-vision?clip=southampton&t=18.795&track=38) shows a dashed estimate when the search lacks visual support.
+
+When a player leaves during a pan, T1 remembers the side and camera displacement. It reserves the number during supported exits for up to three seconds, then prefers keeping it free for up to six. Accepted links reserve their number through the entire gap. Within a continuous shot the new edge links require matching sides, kit and body appearance, compatible scale, previous position, and plausible motion. The nine-second maximum and competing-player checks still apply. A camera cut invalidates the screen side. A selected returning player's offscreen indicator marks the last side without drawing a fictitious box. Previously linked identities are preserved, including any earlier mistakes.
+
+| Change from the tag | 23 short clips | Tottenham–Arsenal |
+| --- | ---: | ---: |
+| Linked returns | 29 → 31 | 442 → 493 |
+| Number reused by another track within 3 s of a supported pan exit | 29 → 0 | 182 → 0 |
+| Later reuses during the remaining hold | 13 → 3 | 75 → 43 |
+| Numbered team boxes | 86,964 → 86,686 of 87,246 | 1,038,315 → 1,037,055 of 1,041,367 |
+| Carrier search windows, counted in frames | 105 | 1,774 |
+| Image-supported carrier candidates | 6 | 588 |
+| New carrier estimates | 9 | 238 |
+| Frames with a ball point including estimates, before contact filtering | 7,270 → 7,279 | 66,958 → 67,253 |
+
+The new search uses repeated sightings within 0.36 seconds, a player-relative foot offset and a motion check. T1 examines saved detector candidates near that player and checks their pixels. For the match it also searches native pixels for a compact yellow core. It prefers image evidence over an estimate. An unsupported gap can follow the carrier for up to 0.36 seconds or 0.54 seconds with prior control, with camera translation damping foot jitter. A cut, missing carrier, competing player or conflicting release can end the search. New points do not seed further searches or establish passes, shots or controlled possession. Some visual candidates replace existing estimates, so the two rows of additions cannot be summed as new coverage.
+
+**Limitations.** These are counts of model outputs. Human-verified player identity and ball accuracy remain unknown. The reservation policy leaves slightly more detections unnumbered when 11 slots are occupied. Six seconds of mandatory reservation left only 1,030,331 numbered match boxes in a trial. The release policy above retained all 493 linked returns with numbers. Previously saved shirt labels may change between exports. Track keys remain separate from these numbers.
+
+**Diagnostic.** In non-overlapping windows of roughly 0.16 seconds, hide the ball and its candidates, retaining player detections and camera motion. On the frames where the fallback produced a point, compare it to the original detector center. Median error with camera translation alone versus the blended carrier estimate was 21.30 versus 9.55 pixels across 486 short-clip observations, and 3.85 versus 3.28 pixels across 1,540 match observations. The same footage informed tuning. This diagnostic cannot measure performance on genuinely invisible balls.
+
+Verification passed for 138 Python tests, 19 browser tests, all 8,051 short-clip frames and the full match roster. The frontend built with a bundle-size warning. All 24 recordings were ready. The player overlay, Ask and the pitch share the same selection. The full match retained 142 estimated completed passes and two interceptions. The short clips retained all 56 estimated completions and two interceptions.
+
+Run the commands below from the repository root using the T1 runtime. The first command upgrades existing exports, skipping completed recordings. It preserves the prior linked timelines in `outputs/t1/before-edge-retention`. The audit reads both versions. No videos, model weights or generated exports are part of the Git tag.
+
+```sh
+python -m scripts.retain_t1_players --publish
+python -m scripts.check_t1_memory
+python -m scripts.verify_t1_library
+python -m scripts.check_t1_fusion
+python -m unittest tests/test*t1*.py tests/test_unified_match.py tests/test_output_archive.py
+cd frontend
+npm run build
+node node_modules/@playwright/test/cli.js test --config playwright.t1.config.ts --reporter=line
+```
+
+## Earlier player numbers through occlusion and camera movement
+
+[Watch the Giroud crossing at 13.25 s](http://127.0.0.1:5173/computer-vision?clip=giroud&t=13.25&track=62) or [follow #19 in Tottenham–Arsenal at 3:08](http://127.0.0.1:5173/computer-vision?clip=tottenham_arsenal_long&t=188.205&track=463). Ask returned the same player and stats at Giroud frames 331 and 357 and at match frames 9,410 and 9,487. The URL carries an internal track key. The overlay uses 11 numbers per team. A number can be reused after an unrelated track ends. These numbers are estimates and may differ from actual shirt numbers.
 
 T1 now scores returns up to 3.5 seconds using normalized previous position (50%), path prediction from both ends (32%) and masked body appearance from the existing M10 encoder (18%), with separate time, size and ambiguity checks. Within a shot, the previous foot position moves with the camera. Across a cut, the comparison requires pitch coordinates and appearance. Longer gaps retain stricter checks. An additional pass checks for brief changes on a continuous path, including measured fragments between missed frames. It can correct a few boxes without joining the entire histories of two players. Local repairs stop at shot and page boundaries. No new player detections are created.
 

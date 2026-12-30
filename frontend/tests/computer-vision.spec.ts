@@ -127,7 +127,7 @@ test('every T1 short clip has playable frames and an annotated download', async 
     await expect(page.locator('.t1-figure')).toHaveText(
       clip.summary.coverage === null
         ? '—'
-        : (((clip.summary.observed + clip.summary.recovered) / clip.summary.gameplay) * 100).toFixed(2) + '%',
+        : (((clip.summary.observed + clip.summary.recovered + (clip.summary.carrier_search?.visual ?? 0)) / clip.summary.gameplay) * 100).toFixed(2) + '%',
     );
     await expect(page.getByLabel('Clip stats')).toBeVisible();
     const map = page.getByLabel('Pitch homography');
@@ -504,6 +504,40 @@ test('a selected player keeps focus on both sides of a camera break', async ({pa
   await buttons.getByText('Last sighting').click();
   await expect(slider).toHaveValue(String(link.from));
   await expect(player).toBeVisible();
+});
+
+test('pan return preserves the player and a carrier search stays distinct from possession', async ({page,request}) => {
+  const root = '/api/cv/t1/tottenham_arsenal_long';
+  const { summary } = await (await request.get(root + '/summary')).json();
+  test.skip(!summary.edge_retention, 'Needs the edge memory export');
+  const number = summary.roster[154];
+  await page.goto('/computer-vision?clip=tottenham_arsenal_long&track=154&t=64.665');
+  const slider = page.getByRole('slider', {name:'Seek frame'});
+  await expect(slider).toHaveValue('3233', {timeout:20000});
+  const player = page.locator('.t1-person[data-track="154"]');
+  await expect(player).toHaveAttribute('data-player', String(number));
+  await slider.fill('3331');
+  await expect(player).toHaveAttribute('data-player', String(number));
+  await expect(page.locator('.t1-focus')).toContainText('#' + number);
+  await slider.fill('3612');
+  await expect(page.getByText(/Ball candidate found near/)).toBeVisible();
+  await expect(page.locator('.t1-owner')).toContainText('Likely');
+  await expect(page.locator('.t1-inferred')).toHaveCount(0);
+});
+
+test('A11 stays on the right through an offscreen return across data pages', async ({page}) => {
+  await page.goto('/computer-vision?clip=tottenham_arsenal_long&track=3904&t=1897.445');
+  const slider = page.getByRole('slider', {name:'Seek frame'});
+  const player = page.locator('.t1-person[data-track="3904"]');
+  await expect(player).toHaveAttribute('data-player','11',{timeout:20000});
+  await slider.fill('95030');
+  await expect(page.locator('.t1-edge-memory[data-side="right"]')).toContainText('#11 offscreen');
+  await expect(player).toHaveCount(0);
+  await expect(page.locator('.t1-person[data-player="11"]')).toHaveCount(0);
+  await page.locator('.t1-return').filter({hasText:'Right edge'}).getByText('Player returns').click();
+  await expect(slider).toHaveValue('95207');
+  await expect(player).toHaveAttribute('data-player','11');
+  await expect(page.locator('.t1-edge-memory')).toHaveCount(0);
 });
 
 test('one match clock preserves player focus, passes and questions', async ({page,request}) => {

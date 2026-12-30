@@ -33,7 +33,7 @@ def refresh(clip, publish):
         sha = ready["source_sha256"]
         if index["source_sha256"] != sha:
             raise ValueError("Mismatched index")
-        roster = MatchRoster()
+        roster = MatchRoster(clip)
         for a, b in index["pages"]:
             data = read(folder / f"{a}.gz")
             if data["source_sha256"] != sha or len(data["frames"]) != b - a:

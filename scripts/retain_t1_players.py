@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -10,6 +11,7 @@ from scripts.prepare_t1_library import LIBRARY, atomic
 from scripts.publish_t1_library import check_movie
 from scripts.run_t1 import export
 from scripts.t1_rebuild_match import CLIP, read, write
+from src.vision.t1_carrier import CarrierVideo, recover_carrier
 from src.vision.t1_possession import apply_possession
 from src.vision.t1_retention import KitEncoder, Retention, collect, retain_short
 from src.vision.t1_roster import MatchRoster
@@ -42,13 +44,31 @@ def long_match(folder, out, clip, ready, encoder, *, tracks=None):
     } != index["players"]:
         raise ValueError("Track evidence does not match the recording")
     memory = Retention(tracks, clip, s, folder / "video.mp4", encoder)
-    roster = MatchRoster()
-    for a, b in index["pages"]:
-        obj = page(a, b)
-        memory.update(obj["frames"])
-        for frame in obj["frames"]:
-            roster.observe(frame)
-        write(out / f"{a}.gz", obj)
+    roster = MatchRoster(clip)
+    counts = Counter()
+    flags = list(index["flags"])
+    with CarrierVideo(folder / "video.mp4", clip) as reader:
+        for a, b in index["pages"]:
+            obj = page(a, b)
+            memory.update(obj["frames"])
+            counts.update(
+                recover_carrier(
+                    obj["frames"], clip, reader, yellow=bool(s.get("color_pages"))
+                )
+            )
+            for frame in obj["frames"]:
+                roster.observe(frame)
+                if frame.get("on_ball"):
+                    memory.carriers[frame["frame"]] = frame["on_ball"]
+                counts["estimated"] += bool(frame.get("ball_estimate"))
+                if frame.get("carrier_peak"):
+                    flags[frame["frame"]] = "R"
+                elif frame.get("ball_estimate", {}).get("carrier_search"):
+                    flags[frame["frame"]] = "I"
+            write(out / f"{a}.gz", obj)
+    s["estimated"] = counts.pop("estimated", 0)
+    s["carrier_search"] = dict(counts)
+    index["flags"] = "".join(flags)
     memory.finish()
     roster.assign(s, s.get("roster"))
     for event in s["clip_stats"]["events"]:
@@ -80,7 +100,7 @@ def rebuild(clip, encoder, publish):
         raise ValueError("Invalid folder")
     ready = json.loads((folder / "ready.json").read_text())
     linked = "returns" in ready["summary"]
-    if ready["summary"].get("position_retention"):
+    if ready["summary"].get("edge_retention"):
         return
     if long:
         if ready["player_source_sha256"] != clip["sha256"] or any(
@@ -93,7 +113,13 @@ def rebuild(clip, encoder, publish):
         raise ValueError("Stale T1 source")
     backup = (
         LIBRARY.parent
-        / ("before-position-retention" if linked else "before-retention")
+        / (
+            "before-edge-retention"
+            if ready["summary"].get("position_retention")
+            else "before-position-retention"
+            if linked
+            else "before-retention"
+        )
         / name
     )
     if publish and backup.exists():
@@ -120,6 +146,9 @@ def rebuild(clip, encoder, publish):
                 if ready["summary"]["clip_stats"].get("visual_review")
                 else None,
             )
+            from scripts.publish_t1_library import carrier_search
+
+            carrier_search(result, clip, folder / "video.mp4")
             changed = result["summary"] != ready["summary"]
             ready["summary"] = result["summary"]
             ready["retention_replay"] = True

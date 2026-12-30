@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
-from math import log
+from math import hypot, log
 from pathlib import Path
 
 import cv2
@@ -204,6 +204,8 @@ class Endpoint:
     look: tuple | None
     count: int
     edge: bool
+    side: int = 0
+    outward: float = 0.0
 
 
 def endpoint(track, end, clip):
@@ -247,6 +249,12 @@ def endpoint(track, end, clip):
         ground = None
     x, _, w, _ = rows[0][4]
     edge = min(x, clip["width"] - x - w) < 0.4 * height
+    side = (
+        -1 if x < 0.65 * height else 1 if x + w > clip["width"] - 0.65 * height else 0
+    )
+    # Samples run away from the boundary into the visible track on both ends.
+    earlier = samples[-1][4]
+    outward = side * (x + w / 2 - earlier[0] - earlier[2] / 2) / height
     return Endpoint(
         track.pid,
         track.team,
@@ -258,6 +266,8 @@ def endpoint(track, end, clip):
         track.looks.get(end),
         len(samples),
         edge,
+        side,
+        outward,
     )
 
 
@@ -285,6 +295,58 @@ def position_cost(start, end, dt, scale, reach, uncertainty, similarity):
     )
 
 
+def edge_score(a, b, elapsed, similarity):
+    """An off-screen return must enter at the same boundary in the same shot."""
+    if (
+        not a.side
+        or a.side != b.side
+        or a.epoch != b.epoch
+        or similarity is None
+        or min(a.count, b.count) < 4
+        or min(a.outward, b.outward) < -0.18
+        or similarity < min(0.955, 0.84 + 0.023 * elapsed)
+        or (elapsed > 1 and min(a.look[1], b.look[1]) < 2)
+    ):
+        return None
+    height = (a.height + b.height) / 2
+    scale = abs(log(a.height / b.height))
+    dx, dy = (b.image[0] - a.image[0]) / height
+    if (
+        scale > 0.32
+        or abs(dy) > 0.48 + 0.50 * elapsed
+        or abs(dx) > 0.48 + 4.4 * elapsed
+    ):
+        return None
+    # Horizontal displacement can be large as the camera turns. Give the
+    # vertical lane and the player's previous field location more weight.
+    predicted = (a.image[1] + b.image[1]) * (0.5 * min(elapsed, 1.5) / height)
+    travel = hypot(dx / (0.55 + 4 * elapsed), dy / (0.46 + 0.55 * elapsed))
+    residual = hypot(
+        (dx - predicted[0]) / (0.55 + 2.6 * elapsed),
+        (dy - predicted[1]) / (0.42 + 0.57 * elapsed),
+    )
+    if residual > 1.35 or travel > 1.15:
+        return None
+    if a.pitch and b.pitch:
+        separation = np.linalg.norm(b.pitch[0] - a.pitch[0])
+        if separation > min(34, 1.8 + 10 * elapsed):
+            return None
+        travel = 0.70 * travel + 0.30 * separation / (1.8 + 7 * elapsed)
+    if (
+        elapsed > 1
+        and max(a.outward, b.outward) < 0.10
+        and (similarity < 0.96 or travel > 0.2)
+    ):
+        return None
+    return float(
+        0.50 * travel
+        + 0.27 * residual
+        + 0.16 * (1 - similarity) / 0.15
+        + 0.07 * scale / 0.32
+        + 0.018 * elapsed
+    ), "pan"
+
+
 def score(a, b, fps, *, joint=True, position=True):
     """Reject weak identities before comparing alternative assignments."""
     elapsed = (b.time - a.time) / fps
@@ -296,6 +358,13 @@ def score(a, b, fps, *, joint=True, position=True):
         sim = float(np.clip(a.look[0] @ b.look[0], 0, 1))
     if sim is not None and sim < 0.76:
         return None
+    if (
+        position
+        and not cut
+        and a.side
+        and (b.side or a.outward > 0.12 or elapsed > 0.45)
+    ):
+        return edge_score(a, b, elapsed, sim)
     if position and cut and elapsed <= 3.5:
         if (
             not a.pitch
@@ -436,7 +505,7 @@ def _resolve_competition(edges, fps):
                 yield a, b, cost, reason
 
 
-def match(tracks, clip, events, *, joint=True, position=True):
+def match(tracks, clip, events, *, joint=True, position=True, edges_only=False):
     """Resolve clear reciprocal matches first, then competing assignments."""
     fps = clip["fps"]
     starts = []
@@ -461,6 +530,8 @@ def match(tracks, clip, events, *, joint=True, position=True):
             b = starts[j]
             if b.time - a.time > 9 * fps:
                 break
+            if edges_only and (not a.side or a.side != b.side or a.epoch != b.epoch):
+                continue
             candidate = score(a, b, fps, joint=joint, position=position)
             if candidate is None:
                 continue
@@ -502,6 +573,8 @@ def match(tracks, clip, events, *, joint=True, position=True):
             continue
         aliases[b.pid] = previous
         links.append({"id": previous, "from": a.time, "to": b.time, "reason": reason})
+        if reason == "pan" and a.side and a.side == b.side:
+            links[-1]["edge"] = "right" if a.side > 0 else "left"
     return aliases, links
 
 
@@ -509,17 +582,20 @@ class Retention:
     """Apply one immutable mapping to the entire recording, including Ask."""
 
     def __init__(self, tracks, clip, summary, video, encoder):
-        if summary.get("position_retention"):
+        if summary.get("edge_retention"):
             raise ValueError("Already linked")
+        self.upgrade = bool(summary.get("position_retention"))
         if encoder is not None:
             appearance(tracks, clip, video, encoder)
         events = summary["clip_stats"]["events"]
-        self.ids, links = match(tracks, clip, events)
+        self.ids, links = match(tracks, clip, events, edges_only=self.upgrade)
+        summary["edge_retention"] = True
+        summary["edge_links"] = sum(r["reason"] == "pan" for r in links)
         self.clip = clip
         self.counts = Counter()
         for k, t in tracks.items():
             self.counts[self.ids.get(k, k)] += sum(t.votes.values())
-        self.corrections = 0
+        self.corrections = summary.get("position_repairs", 0)
         self.removed = set()
         self.returns = {(e["to"], e["id"]): e for e in links}
         self.players = {}
@@ -572,7 +648,11 @@ class Retention:
                 self.remap(f.get(key))
             for p in (*f["players"], *f.get("player_estimates", ())):
                 self.remap(p)
-        changes = stable_paths(rows, self.clip, self.counts, self.protected)
+        changes = (
+            {}
+            if self.upgrade
+            else stable_paths(rows, self.clip, self.counts, self.protected)
+        )
         self.corrections += len(changes)
         removed = Counter(k for _, k in changes)
         self.removed.update(k for k, n in removed.items() if n == self.counts[k])
@@ -656,7 +736,11 @@ def retain_short(result, clip, video, encoder):
     }
     protected.update(e["id"] for e in s.get("returns", ()))
     counts = Counter(p["id"] for f in rows for p in f["players"])
-    fixes = stable_paths(rows, clip, counts, protected, whole_clip=True)
+    fixes = (
+        {}
+        if s.get("position_retention")
+        else stable_paths(rows, clip, counts, protected, whole_clip=True)
+    )
     aliases = {k: v for (_, k), v in fixes.items()}
     if aliases:
         for f in rows:
@@ -676,14 +760,14 @@ def retain_short(result, clip, video, encoder):
     retention.update(rows)
     retention.finish()
     s["position_repairs"] += len(fixes)
-    if retention.ids or retention.corrections or aliases:
+    if retention.ids or (retention.corrections and not retention.upgrade) or aliases:
         s["identity_links"] += (
             len(retention.ids) + len(retention.removed) + len(aliases)
         )
         s["predicted_returns"] = sum(
             "reacquired_after" in p for f in rows for p in f["players"]
         )
-        number_participants(result, clip["fps"])
+        number_participants(result, clip["fps"], clip)
         proximity = Possession()
         for f in rows:
             support = proximity.step(
@@ -696,4 +780,8 @@ def retain_short(result, clip, video, encoder):
                 proximity_support=support,
             )
         s["longest_streak"] = max(f["streak"] for f in rows)
-    return len(retention.ids) + retention.corrections + len(fixes)
+    return (
+        len(retention.ids)
+        + (0 if retention.upgrade else retention.corrections)
+        + len(fixes)
+    )

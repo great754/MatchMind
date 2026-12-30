@@ -26,6 +26,7 @@ type Frame = {
   ball: { center: Point } | null;
   contact_ball?: { center: Point } | null;
   ball_recovery?: { center: Point };
+  carrier_peak?: { center: Point };
   ball_estimate?: { center: Point; player_id?: number };
 };
 
@@ -40,7 +41,7 @@ export function project(frame: Frame, [u, v]: Point): Point | null {
 }
 
 function ballPoint(frame: Frame) {
-  const hit = frame.contact_ball === undefined ? frame.ball ?? frame.ball_recovery : frame.contact_ball;
+  const hit = frame.contact_ball === undefined ? frame.ball ?? frame.ball_recovery ?? frame.carrier_peak : frame.contact_ball;
   return hit && project(frame, hit.center);
 }
 
@@ -311,7 +312,7 @@ export function T1Pitch({
               <circle
                 r="2.35"
                 fill="none"
-                stroke={f.ball_recovery ? '#ffe46b' : '#a2ff53'}
+                stroke={f.ball_recovery || f.carrier_peak ? '#ffe46b' : '#a2ff53'}
                 strokeWidth=".55"
               />
               <circle r="1" fill="white" stroke="#13231b" strokeWidth=".45" />
@@ -400,7 +401,7 @@ export function T1Pitch({
                 ? f.ball_estimate?.player_id === undefined
                   ? 'Ball inferred'
                   : 'Inferred near ' + playerLabel(roster, f.ball_estimate.player_id)
-                : f.contact_ball === null || (!f.contact_ball && !f.ball && !f.ball_recovery)
+                : f.contact_ball === null || (!f.contact_ball && !f.ball && !f.ball_recovery && !f.carrier_peak)
                   ? 'No ball detection'
                   : ballPoint(f)
                     ? 'Ball projected'

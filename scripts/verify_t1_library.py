@@ -38,8 +38,8 @@ def ball_report(frames, clip):
     for row in frames:
         if not row["eligible"]:
             continue
-        detection = row["ball"] or row.get("ball_recovery")
-        selected = contact_hit(row)
+        detection = row["ball"] or row.get("ball_recovery") or row.get("carrier_peak")
+        selected = contact_hit(row) or row.get("carrier_peak")
         counts.update(
             gameplay=1,
             detected=int(bool(detection)),
@@ -130,6 +130,19 @@ def verify(name, clip):
         ):
             raise ValueError(f"{name} unsupported observation {i}")
         recovery = f.get("ball_recovery")
+        if (peak := f.get("carrier_peak")) and (
+            ball
+            or recovery
+            or "contact_ball" in f
+            or f.get("ball_estimate")
+            or not f["eligible"]
+            or peak["player_id"] not in {p["id"] for p in f["players"]}
+            or not any(
+                all(c[k] == peak[k] for k in ("center", "bbox", "score"))
+                for c in f[peak["pool"]]
+            )
+        ):
+            raise ValueError(f"{name} invalid carrier search at {i}")
         if recovery:
             if "view" in recovery:
                 if recovery["view"] not in ("local", "reverse", "wide") or recovery[

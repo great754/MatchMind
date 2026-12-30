@@ -45,6 +45,7 @@ const frame = z.object({
   ),
   ball: candidate.nullable(),
   contact_ball: candidate.nullish(),
+  carrier_peak: candidate.extend({player_id:z.number()}).optional(),
   penalty_mark: z.boolean().optional(),
   shot_view: z.object({ posts: z.array(point), peak: point.nullable(), goal_candidate: z.boolean() }).optional(),
   player_estimates: z.array(z.object({
@@ -96,6 +97,8 @@ const frame = z.object({
   streak: z.number(),
 });
 const summary = z.object({
+  carrier_search: z.object({visual:z.number().optional(),inferred:z.number().optional()}).optional(),
+  edge_links:z.number().optional(),
   clean_fusion: z.boolean().optional(),
   motion_search: z.number().optional(),
   repaired_frames: z.number().optional(),
@@ -120,6 +123,7 @@ const summary = z.object({
   identity_links: z.number().optional(),
   returns: z.array(z.object({
     id: z.number(), from: z.number(), to: z.number(), reason: z.enum(['cut', 'pan', 'gap']),
+    edge: z.enum(['left','right']).optional(),
   })).optional(),
   teammate_repairs: z.number().optional(),
   longest_streak: z.number(),
@@ -221,12 +225,12 @@ const label = (clip: Clip) =>
     ? clip.id.replaceAll('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase())
     : clip.id.slice(-11).replace(/(\d\d)_(\d\d)_(\d\d)_(\d\d)/, '$1:$2 – $3:$4');
 const source = (c: Clip) => (c.group === 'Originals' ? 'Original' : c.group);
-const detected = (s: Metrics) => s.observed + (s.recovered ?? 0);
+const detected = (s: Metrics) => s.observed + (s.recovered ?? 0) + (s.carrier_search?.visual ?? 0);
 const coverage = (s: Metrics) => (s.gameplay ? detected(s) / s.gameplay : null);
 function trackLabel(stats: Metrics, id?: number | null) {
   return id != null && stats.keeper_ids?.includes(id) ? 'GK' : playerLabel(stats.roster, id);
 }
-const contactHit = (f: Frame) => f.contact_ball === undefined ? f.ball ?? f.ball_recovery : f.contact_ball;
+const contactHit = (f: Frame) => f.contact_ball === undefined ? f.ball ?? f.ball_recovery ?? f.carrier_peak : f.contact_ball;
 const state = (f: Frame) =>
   !f.eligible
     ? 'Filtered'
@@ -235,7 +239,7 @@ const state = (f: Frame) =>
     : f.contact_ball === null ? 'Rejected'
     : f.ball
       ? 'Observed'
-      : f.ball_recovery
+      : f.ball_recovery || f.carrier_peak
         ? 'Recovered'
         : f.ball_estimate
           ? 'Inferred'
@@ -445,6 +449,7 @@ function MetricsPanel({ clip, stats, seek }: { clip: Clip; stats: Metrics; seek:
           <dd>{stats.observed}</dd>
           <dt>{stats.clean_fusion ? 'Colour recoveries' : 'Recovered detections'}</dt>
           <dd>{stats.recovered ?? 0}</dd>
+          {!!stats.carrier_search?.visual && <><dt>Found near the last carrier</dt><dd>{stats.carrier_search.visual}</dd></>}
           {!!stats.motion_search && <><dt>Of those, motion-guided</dt><dd>{stats.motion_search}</dd></>}
           {!!stats.reacquired && <><dt>From long gaps</dt><dd>{stats.reacquired}</dd></>}
           {!!((stats.reverse_recoveries ?? 0) + (stats.local_recoveries ?? 0)) && <>
@@ -455,6 +460,7 @@ function MetricsPanel({ clip, stats, seek }: { clip: Clip; stats: Metrics; seek:
           <dd>{ratio(stats.kalman_observed, stats.gameplay)}</dd>
           <dt>Inferred frames</dt>
           <dd>{stats.estimated ?? 0}</dd>
+          {!!stats.carrier_search?.inferred && <><dt>Of those, near the last carrier</dt><dd>{stats.carrier_search.inferred}</dd></>}
           <dt>Including estimates</dt>
           <dd>{ratio(detected(stats) + (stats.estimated ?? 0), stats.gameplay)}</dd>
           <dt>Still lost</dt>
@@ -495,6 +501,7 @@ function MetricsPanel({ clip, stats, seek }: { clip: Clip; stats: Metrics; seek:
           {!!stats.returns?.length && <>
             <dt>Reconnected tracks</dt><dd>{stats.returns.length}</dd>
             <dt>After camera breaks</dt><dd>{stats.returns.filter(r => r.reason === 'cut').length}</dd>
+            <dt>After leaving the frame</dt><dd>{stats.returns.filter(r => r.reason === 'pan').length}</dd>
           </>}
           {!!stats.repaired_frames && <><dt>Frames with ID repairs</dt><dd>{stats.repaired_frames}</dd></>}
           {!!stats.teammate_repairs && (
@@ -650,6 +657,7 @@ function Viewer({ clip, stats, frames: base, match }: { clip: Clip; stats: Metri
     estimate = ball || f.contact_ball === null ? undefined : f.ball_estimate,
     who = f.players.find((p) => p.id === player);
   const bridge = f.player_estimates?.find((p) => p.id === player);
+  const offscreen = !who && !bridge && returns.find(r => r.edge && r.from < index && index < r.to);
   const carrier = f.on_ball;
   const marker = carrier?.basis === 'control' ? '#bbff73' : '#ffcb63';
   const trail = layers.Trail && layers.Ball ? path(frames, index, clip.fps) : '';
@@ -828,6 +836,15 @@ function Viewer({ clip, stats, frames: base, match }: { clip: Clip; stats: Metri
                 aria-label="Model predictions"
               >
                 {guides && f.pitch && <PitchGuides h={f.pitch.h} />}
+                {layers.Players && offscreen && (
+                  <g pointerEvents="none" className="t1-edge-memory" data-side={offscreen.edge}
+                     transform={`translate(${offscreen.edge === 'right' ? clip.width - 182*scale : 10*scale} ${18*scale}) scale(${scale})`}>
+                    <rect width="172" height="38" rx="9" fill="#081b28" fillOpacity=".9" />
+                    <text x="86" y="26" textAnchor="middle" fill="white" fontSize="19" fontWeight="650">
+                      {offscreen.edge === 'left' && '← '}{trackLabel(stats, offscreen.id)} offscreen{offscreen.edge === 'right' && ' →'}
+                    </text>
+                  </g>
+                )}
                 {layers.Players && bridge && (
                   <g transform={`translate(${bridge.foot.join(' ')})`} pointerEvents="none"
                      aria-label="Estimated player position" className="t1-player-estimate">
@@ -940,7 +957,7 @@ function Viewer({ clip, stats, frames: base, match }: { clip: Clip; stats: Metri
                 )}
                 {layers.Ball && ball && (
                   <g fill="none" transform={'translate(' + ball.center.join(' ') + ')'}>
-                    {['#172013', f.ball_recovery ? '#ffe46b' : '#a2ff53'].map((color, i) => (
+                    {['#172013', f.ball_recovery || f.carrier_peak ? '#ffe46b' : '#a2ff53'].map((color, i) => (
                       <circle
                         key={color}
                         stroke={color}
@@ -1189,6 +1206,11 @@ function Viewer({ clip, stats, frames: base, match }: { clip: Clip; stats: Metri
               : 'The detection jumped away from the ball’s path and was excluded from possession.'}
           </p>
         )}
+        {f.carrier_peak && (
+          <p className="t1-inference-note">
+            Ball candidate found near {trackLabel(stats, f.carrier_peak.player_id)} using the video and recent touches. Possession remains unconfirmed.
+          </p>
+        )}
         {f.ball_recovery && f.contact_ball === undefined && (
           <p className="t1-inference-note">
             Recovered from the{' '}
@@ -1273,6 +1295,9 @@ function Viewer({ clip, stats, frames: base, match }: { clip: Clip; stats: Metri
                 It adds no time in possession.{' '}
                 <button className="t1-jump" onClick={() => seek(bridge.end)}>Go to next sighting</button>
               </p>}
+              {offscreen && <p className="t1-note">
+                Last seen on the {offscreen.edge}. Holding {trackLabel(stats, offscreen.id)} until the player returns.
+              </p>}
               <p>
                 {sighting?.[2] ?? playerFrames.length} frames visible
                 {stats.clip_stats && ` · ${controlled} control frames`}
@@ -1293,7 +1318,7 @@ function Viewer({ clip, stats, frames: base, match }: { clip: Clip; stats: Metri
               )}
               {returns.map(r => (
                 <div key={r.to} className="t1-return">
-                  <span>{r.reason === 'cut' ? 'Camera break' : r.reason === 'pan' ? 'Edge of view' : 'Track rejoined'} · {((r.to-r.from)/clip.fps).toFixed(2)}s apart</span>
+                  <span>{r.reason === 'cut' ? 'Camera break' : r.edge ? (r.edge === 'right' ? 'Right edge' : 'Left edge') : r.reason === 'pan' ? 'Edge of view' : 'Track rejoined'} · {((r.to-r.from)/clip.fps).toFixed(2)}s apart</span>
                   <button className="t1-jump" onClick={() => seek(r.from)}>Last sighting <span>{(r.from / clip.fps).toFixed(2)}s</span></button>
                   <button className="t1-jump" onClick={() => seek(r.to)}>Player returns <span>{(r.to / clip.fps).toFixed(2)}s</span></button>
                 </div>
@@ -1559,7 +1584,7 @@ function Compare({ clips, choose, close }: { clips: Clip[]; choose: (c: Clip) =>
                     <td>
                       {detected(c.summary)} / {c.summary.gameplay}
                     </td>
-                    <td>{c.summary.recovered ?? 0}</td>
+                    <td>{(c.summary.recovered ?? 0) + (c.summary.carrier_search?.visual ?? 0)}</td>
                     <td>{c.summary.estimated ?? 0}</td>
                     <td>{ratio(detected(c.summary) + (c.summary.estimated ?? 0), c.summary.gameplay)}</td>
                     <td>{c.frames - c.summary.gameplay}</td>

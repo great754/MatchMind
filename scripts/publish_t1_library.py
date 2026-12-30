@@ -267,16 +267,26 @@ def refresh_tracking(result, clip, preview, *, teams, rescan):
     apply_possession(result, clip, preview=preview)
 
 
+def carrier_search(result, clip, preview):
+    from src.vision.t1_carrier import CarrierVideo, recover_carrier
+
+    rows = result["frames"]
+    with CarrierVideo(preview, clip) as reader:
+        stats = recover_carrier(rows, clip, reader)
+    result["summary"].update(
+        carrier_search=dict(stats), estimated=sum("ball_estimate" in f for f in rows)
+    )
+
+
 def reconnect(result, clip, preview):
     from src.vision.t1_retention import CHECKPOINT, KitEncoder, retain_short
 
-    if result["summary"].get("position_retention"):
-        return
-    if not CHECKPOINT.exists():
-        print("Soccer-ReID checkpoint absent, using within-shot tracks")
-        return
-    if retain_short(result, clip, preview, KitEncoder()):
-        apply_possession(result, clip, preview=preview)
+    if not result["summary"].get("edge_retention"):
+        if not CHECKPOINT.exists():
+            print("Soccer-ReID checkpoint absent, using within-shot tracks")
+        elif retain_short(result, clip, preview, KitEncoder()):
+            apply_possession(result, clip, preview=preview)
+    carrier_search(result, clip, preview)
 
 
 def publish(name, clip, refs, split):
