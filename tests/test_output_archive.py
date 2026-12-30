@@ -47,6 +47,12 @@ class MemoryClient:
 
 
 class ArchiveTest(unittest.TestCase):
+    def test_azure_listing_and_header_versions(self):
+        self.assertTrue(archive.same_version("0x8DF", '"0x8DF"'))
+        self.assertTrue(archive.same_version('"0x8DF"', "0x8DF"))
+        for tag in (None, "", "0x8df", '""0x8DF""', 'W/"0x8DF"', '"0x8DE"'):
+            self.assertFalse(archive.same_version(tag, '"0x8DF"'))
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

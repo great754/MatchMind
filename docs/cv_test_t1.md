@@ -22,7 +22,7 @@ For passes into depth, T1 checks separate players, sustained control before and 
 
 **Limits of verification.** Masking 2,515 selected detector fixes across 223 continuous windows recovered 2,361 positions, 2,323 within five pixels of the held-out centres. Median disagreement among recoveries was 1.42 pixels. This checks consistency on easy, already-visible runs. No independently labelled long-match precision or recall is available. Replaying the transfer logic on 23 frozen short exports changed the total from 55 to 56, retaining nine each for Southampton and Team Goal. Only two of seven reviewed completions matched both endpoints within 0.25 s in either run. The short exports remain unchanged in the viewer. Further evaluation needs consecutive human-reviewed contacts, passes and non-passes on other matches.
 
-**Checks.** 119 Python tests and 15 Chrome tests passed, as did the frontend build. All 24 CV recordings reported ready and the clean video returned HTTP 206. Use the commands below with the existing source and caches. The comparison directory must be new. Only `fusion` is served.
+**Checks.** 120 Python tests and 15 Chrome tests passed, as did the frontend build. All 24 CV recordings reported ready and the clean video returned HTTP 206. Use the commands below with the existing source and caches. The comparison directory must be new. Only `fusion` is served.
 
 ```sh
 python -m scripts.t1_rebuild_match --name motion_comparison

@@ -172,6 +172,20 @@ def upload(client, name, stream):
     return client.get_blob_client(name).get_blob_properties().etag
 
 
+def same_version(current, expected):
+    # Azure list_blobs returns a bare ETag. get_blob_properties returns
+    # the same HTTP entity tag surrounded by one pair of double quotes.
+    def unquote(tag):
+        if not isinstance(tag, str):
+            return None
+        if tag.startswith('"') and tag.endswith('"'):
+            tag = tag[1:-1]
+        return tag if tag and '"' not in tag and not tag.startswith("W/") else None
+
+    version = unquote(current)
+    return version is not None and version == unquote(expected)
+
+
 def download(client, name, etag):
     return client.download_blob(
         name,
@@ -239,7 +253,7 @@ def archive(client, inventory, replays=False):
                 record = json.loads(line)
             except ValueError:
                 continue
-            if inventory.get(record["blob"]) == record["etag"]:
+            if same_version(inventory.get(record["blob"]), record["etag"]):
                 for e in record["files"]:
                     prior[e["path"]] = (record, e)
     pending = {e["path"]: e for e in entries}
@@ -340,7 +354,7 @@ def receipt(client, key, inventory):
     ):
         raise ValueError("Incomplete manifest")
     for r in payload["objects"]:
-        if inventory.get(r["blob"]) != r["etag"]:
+        if not same_version(inventory.get(r["blob"]), r["etag"]):
             raise ValueError("Archive object changed")
         if not r["blob"].startswith((PREFIX + "packs/", PREFIX + "outputs/")):
             raise ValueError("Unexpected archive location")
