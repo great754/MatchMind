@@ -537,6 +537,13 @@ main.t1 {
   color: #96a7aa;
   line-height: 1.55;
 }
+.t1-return {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 12px;
+  font-size: 13px;
+  color: var(--soft);
+}
 .t1 .t1-jump {
   padding: 7px 0;
   color: #c1dbec;

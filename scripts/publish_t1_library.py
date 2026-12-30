@@ -267,6 +267,18 @@ def refresh_tracking(result, clip, preview, *, teams, rescan):
     apply_possession(result, clip, preview=preview)
 
 
+def reconnect(result, clip, preview):
+    from src.vision.t1_retention import CHECKPOINT, KitEncoder, retain_short
+
+    if result["summary"].get("position_retention"):
+        return
+    if not CHECKPOINT.exists():
+        print("Soccer-ReID checkpoint absent, using within-shot tracks")
+        return
+    if retain_short(result, clip, preview, KitEncoder()):
+        apply_possession(result, clip, preview=preview)
+
+
 def publish(name, clip, refs, split):
     root = LIBRARY / name
     raw = (ROOT if name == "test_match" else root) / "detections.json"
@@ -278,6 +290,7 @@ def publish(name, clip, refs, split):
     result = analyze(data, "test_match" if name == "test_match" else "colors", clip)
     diagnostics(result, refs, split, clip)
     refresh_tracking(result, clip, preview, teams=True, rescan=True)
+    reconnect(result, clip, preview)
     thumb = next((r["frame"] for r in result["frames"] if r["ball"]), 0)
     video = cv2.VideoCapture(str(preview))
     try:
@@ -419,6 +432,7 @@ def main():
                                 or "kits" not in result["summary"],
                                 rescan=args.refresh_occlusions,
                             )
+                        reconnect(result, clip, preview)
                         export(preview, result, root, clip)
                         check_movie(root / "tracking.mp4", clip)
                         print(

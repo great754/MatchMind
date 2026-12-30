@@ -108,6 +108,7 @@ const summary = z.object({
   kalman_observed: z.number(),
   boxes: z.number(),
   tracks: z.number(),
+  unified: z.boolean().optional(),
   keeper_ids: z.array(z.number()).optional(),
   roster: z.record(z.string(), z.number().int().min(1).max(22)).optional(),
   predicted_returns: z.number().optional(),
@@ -117,6 +118,9 @@ const summary = z.object({
   reacquired: z.number().optional(),
   short_tracks: z.number(),
   identity_links: z.number().optional(),
+  returns: z.array(z.object({
+    id: z.number(), from: z.number(), to: z.number(), reason: z.enum(['cut', 'pan', 'gap']),
+  })).optional(),
   teammate_repairs: z.number().optional(),
   longest_streak: z.number(),
   possession_frames: z.number(),
@@ -415,7 +419,7 @@ function ClipStats({ clip, stats, seek }: { clip: Clip; stats: Metrics; seek: (i
           in the pre-annotated view. A dash means insufficient evidence. Shots are fast trajectories toward
           either goal. A possible goal means a flight reached the goal mouth in the image.
           A save or cross can look similar. The video may not show whether the ball crossed the line.
-          A tilde (~) marks a temporary track without a reliable roster match.
+          A team letter alone means the tracker could not assign a unique number.
         </p>
       </details>
     </section>
@@ -474,8 +478,8 @@ function MetricsPanel({ clip, stats, seek }: { clip: Clip; stats: Metrics; seek:
             <dt>Inferred player positions</dt>
             <dd>{stats.player_estimates}</dd>
           </>}
-          <dt>{stats.roster ? 'Numbered players' : 'Track IDs'}</dt>
-          <dd>{stats.roster ? Object.keys(stats.roster).length + ' / 22' : stats.tracks}</dd>
+          <dt>Roster numbers used</dt>
+          <dd>{stats.roster ? new Set(Object.values(stats.roster)).size + ' / 22' : '—'}</dd>
           {stats.predicted_returns != null && (
             <>
               <dt>Returns linked by prediction</dt>
@@ -484,10 +488,14 @@ function MetricsPanel({ clip, stats, seek }: { clip: Clip; stats: Metrics; seek:
           )}
           {stats.identity_links != null && (
             <>
-              <dt>Track fragments linked</dt>
+              <dt>{stats.clean_fusion ? 'Links at processing boundaries' : 'Track fragments linked'}</dt>
               <dd>{stats.identity_links}</dd>
             </>
           )}
+          {!!stats.returns?.length && <>
+            <dt>Reconnected tracks</dt><dd>{stats.returns.length}</dd>
+            <dt>After camera breaks</dt><dd>{stats.returns.filter(r => r.reason === 'cut').length}</dd>
+          </>}
           {!!stats.repaired_frames && <><dt>Frames with ID repairs</dt><dd>{stats.repaired_frames}</dd></>}
           {!!stats.teammate_repairs && (
             <>
@@ -509,8 +517,8 @@ function MetricsPanel({ clip, stats, seek }: { clip: Clip; stats: Metrics; seek:
           </button>
         ))}
         <p className="t1-note">
-          {stats.clean_fusion ? 'Track IDs can change after camera cuts or occlusions. Player totals cover the selected track only.' :
-          'Each team gets up to 11 numbers per clip. These are tracking labels, independent of shirt numbers. A tilde marks a temporary player. Their stats cover only that track.'}
+          Team A uses 1–11 and Team B uses 12–22. These are tracking labels.
+          {' '}After a track ends, its number can be reused. Stats follow only the selected player’s linked sightings.
         </p>
       </section>
       <section>
@@ -580,9 +588,16 @@ function Viewer({ clip, stats, frames: base, match }: { clip: Clip; stats: Metri
   const video = useRef<HTMLVideoElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const [playing, setPlaying] = useState(false),
+    [seeking, setSeeking] = useState(false),
     [error, setError] = useState(false),
     [index, setIndex] = useState(0);
-  const [player, setPlayer] = useState<number | null>(null);
+  const [player, setPlayer] = useState<number | null>(() => {
+    const query = new URLSearchParams(location.search);
+    const id = Number(query.get('track'));
+    if (query.get('clip') !== clip.id || !Number.isSafeInteger(id) || id < 1) return null;
+    const exists = match ? !!match.players[id] : base.some(row => row.players.some(p => p.id === id));
+    return exists ? id : null;
+  });
   const [pages, setPages] = useState(new Map<number,Frame[]>());
   const [pageError, setPageError] = useState(false);
   const page = match?.pages.findIndex(([,end]) => index < end) ?? -1;
@@ -613,6 +628,7 @@ function Viewer({ clip, stats, frames: base, match }: { clip: Clip; stats: Metri
     return rows;
   },[base,pages,match]);
   const sighting = player !== null ? match?.players[player] : undefined;
+  const returns = useMemo(() => stats.returns?.filter(r => r.id === player) ?? [], [stats, player]);
   const controlled = useMemo(()=>stats.spells.reduce((n,[a,b,id])=>n+(id===player ? b-a+1 : 0),0),[stats,player]);
   const [provider, setProvider] = useState('local');
   const replayQueue = useRef<Moment[]>([]);
@@ -646,6 +662,7 @@ function Viewer({ clip, stats, frames: base, match }: { clip: Clip; stats: Metri
       v.pause();
       const target = Math.min(clip.frames - 1, Math.max(0, n));
       v.currentTime = (target + 0.25) / clip.fps;
+      setSeeking(v.seeking);
       setIndex(target);
     },
     [clip.frames, clip.fps],
@@ -798,11 +815,14 @@ function Viewer({ clip, stats, frames: base, match }: { clip: Clip; stats: Metri
                   if (Number.isFinite(seconds) && seconds > 0) seek(Math.floor(seconds * clip.fps) - (clip.offset ?? 0));
                 }}
                 onPlay={() => setPlaying(true)}
+                onSeeking={() => setSeeking(true)}
+                onSeeked={e => setSeeking(e.currentTarget.seeking)}
                 onPause={() => setPlaying(false)}
                 onError={() => setError(true)}
               />
               <svg
                 className="t1-sight"
+                style={{ visibility: seeking ? 'hidden' : 'visible' }}
                 viewBox={'0 0 ' + clip.width + ' ' + clip.height}
                 onClick={toggle}
                 aria-label="Model predictions"
@@ -824,9 +844,9 @@ function Viewer({ clip, stats, frames: base, match }: { clip: Clip; stats: Metri
                     const [x, y, w, h] = p.box;
                     const team = p.keeper_team ?? p.team;
                     const color = colors[team] ?? '#fff';
-                    const slot = stats.roster ? stats.roster[p.id] : p.id;
+                    const slot = stats.roster?.[p.id];
                     const prefix = team === 'Team A' ? 'A' : team === 'Team B' ? 'B' : '';
-                    const number = match ? prefix + p.id : p.keeper_team ? prefix + ' GK' : team === 'Other' ? '–' : prefix + (slot ?? '~' + p.id);
+                    const number = p.keeper_team ? prefix + ' GK' : team === 'Other' ? '–' : prefix + (slot ?? (prefix ? '' : '–'));
                     const onBall = p.id === carrier?.player_id;
                     const active = p.id === player || onBall;
                     return (
@@ -1069,7 +1089,7 @@ function Viewer({ clip, stats, frames: base, match }: { clip: Clip; stats: Metri
         <T1Ask key={clip.id + '/' + player} clip={clip} frame={index} player={player}
           label={trackLabel(stats, player)} events={!!stats.clip_stats} provider={provider} setProvider={setProvider}
           clear={() => { stopReplay(); setPlayer(null); }} stop={stopReplay} replay={playMoments} />
-        {match && <p className="t1-note">One match timeline · {stats.identity_links} track links across processing boundaries. A player may receive another ID after a cut or ambiguous crossing. Team letters follow estimated kit colors.</p>}
+        {match && <p className="t1-note">One match timeline · Select a player to follow their linked sightings. Uncertain returns keep separate IDs.</p>}
         {stats.kits && (
           <div className="t1-kit-key" aria-label="Team key">
             {Object.entries(stats.kits).map(([name, swatch]) => (
@@ -1265,10 +1285,21 @@ function Viewer({ clip, stats, frames: base, match }: { clip: Clip; stats: Metri
                 {passes.filter((e) => e.kind === 'intercepted' && e.receiver_id === player).length} interceptions ·{' '}
                 {playerShots.length} shot candidates
               </p> : <p>This recording has track sightings only. Event statistics are unavailable.</p>}
-              {stats.roster && stats.roster[player] == null && (
+              {stats.roster?.[player] != null && (
+                <p className="t1-note">This number can be reused later. Stats and Ask follow only this player’s linked sightings.</p>
+              )}
+              {stats.roster?.[player] == null && !stats.keeper_ids?.includes(player) && (
                 <p className="t1-note">Temporary track. No reliable roster match yet. Stats cover this track only.</p>
               )}
+              {returns.map(r => (
+                <div key={r.to} className="t1-return">
+                  <span>{r.reason === 'cut' ? 'Camera break' : r.reason === 'pan' ? 'Edge of view' : 'Track rejoined'} · {((r.to-r.from)/clip.fps).toFixed(2)}s apart</span>
+                  <button className="t1-jump" onClick={() => seek(r.from)}>Last sighting <span>{(r.from / clip.fps).toFixed(2)}s</span></button>
+                  <button className="t1-jump" onClick={() => seek(r.to)}>Player returns <span>{(r.to / clip.fps).toFixed(2)}s</span></button>
+                </div>
+              ))}
               {playerFrames.map((row) => {
+                if (returns.some(r => r.to === row.frame)) return null;
                 const missed = row.players.find((p) => p.id === player)?.reacquired_after;
                 return missed ? (
                   <button className="t1-jump" key={row.frame} onClick={() => seek(Math.max(0, row.frame - missed - 5))}>
@@ -1348,11 +1379,12 @@ function Viewer({ clip, stats, frames: base, match }: { clip: Clip; stats: Metri
 
 function Playback({ clip, ...playback }: { clip: Clip } & SectionPlayback) {
   const [frames, setFrames] = useState<Frame[]>([]);
+  const [metrics, setMetrics] = useState<Metrics>();
   const [error, setError] = useState('');
   useEffect(() => {
     if (clip.status !== 'ready') return;
     let active = true;
-    request(url(clip, 'tracks.json'), timeline)
+    request(url(clip, 'tracks.json'), timeline.extend({summary}), {cache:'no-store'})
       .then((result) => {
         if (
           result.frames.length !== clip.frames ||
@@ -1360,7 +1392,10 @@ function Playback({ clip, ...playback }: { clip: Clip } & SectionPlayback) {
           result.frames.some((f, i) => f.frame !== i)
         )
           throw new Error('Predictions do not match the clip.');
-        if (active) setFrames(result.frames);
+        if (active) {
+          setFrames(result.frames);
+          setMetrics(result.summary);
+        }
       })
       .catch((e) => {
         if (active) setError(e.message);
@@ -1375,7 +1410,7 @@ function Playback({ clip, ...playback }: { clip: Clip } & SectionPlayback) {
         {error || 'This clip could not be processed.'} Choose another clip or retry the batch.
       </p>
     );
-  if (!frames.length || !clip.summary)
+  if (!frames.length || !metrics)
     return (
       <p className="t1-wait" role="status">
         {clip.status === 'ready'
@@ -1386,7 +1421,7 @@ function Playback({ clip, ...playback }: { clip: Clip } & SectionPlayback) {
         This page updates automatically.
       </p>
     );
-  return <Viewer clip={clip} stats={clip.summary} frames={frames} {...playback} />;
+  return <Viewer clip={clip} stats={metrics} frames={frames} {...playback} />;
 }
 
 const matchIndex = z.object({
@@ -1397,22 +1432,40 @@ type MatchIndex = z.infer<typeof matchIndex>;
 
 function MatchPlayback({ clip }: { clip: Clip }) {
   const [data, setData] = useState<MatchIndex>();
+  const [metrics, setMetrics] = useState<Metrics>();
   const [error, setError] = useState('');
   useEffect(() => {
     let live = true;
-    request(url(clip, 'unified/index'), matchIndex).then(result => {
-      if (result.source_sha256 !== clip.sha256 || result.flags.length !== clip.frames ||
-          result.mapped.length !== clip.frames) throw new Error('Match timeline changed');
-      if (live) setData(result);
-    }).catch(e => { if (live) setError(e.message); });
-    return () => { live = false; };
+    let generation = 0;
+    const refresh = async () => {
+      const token = ++generation;
+      try {
+        const [result, current] = await Promise.all([
+          request(url(clip, 'unified/index'), matchIndex, {cache:'no-store'}),
+          request(url(clip, 'summary'), z.object({sha256:z.string(), summary}), {cache:'no-store'}),
+        ]);
+        if (!live || token !== generation) return;
+        if (current.sha256 !== clip.sha256 || result.source_sha256 !== clip.sha256 ||
+            result.flags.length !== clip.frames || result.mapped.length !== clip.frames ||
+            Object.keys(current.summary.roster ?? {}).some(id => !result.players[id]))
+          throw new Error('Match timeline changed. Reload the match.');
+        setData(old => old && JSON.stringify(old) === JSON.stringify(result) ? old : result);
+        setMetrics(current.summary);
+        setError('');
+      } catch (e) {
+        if (live && token === generation) setError(e instanceof Error ? e.message : 'Unable to refresh match.');
+      }
+    };
+    void refresh();
+    window.addEventListener('focus', refresh);
+    return () => { live = false; window.removeEventListener('focus', refresh); };
   }, [clip]);
   const frames = useMemo(() => data ? Array.from(data.flags, (flag, i): Frame => ({
     frame:i, eligible:flag !== '-', grass:0, pan:[0,0], players:[], candidates:[],
     ball:null, nearest:null, owner:null, streak:0,
   })) : [], [data]);
-  if (!data || !clip.summary) return <p>{error || 'Loading match…'}</p>;
-  return <Viewer clip={clip} stats={clip.summary} frames={frames} match={data} />;
+  if (!data || !metrics) return <p>{error || 'Loading match…'}</p>;
+  return <Viewer key={metrics.tracks} clip={clip} stats={metrics} frames={frames} match={data} />;
 }
 
 function Compare({ clips, choose, close }: { clips: Clip[]; choose: (c: Clip) => void; close: () => void }) {
@@ -1472,7 +1525,7 @@ function Compare({ clips, choose, close }: { clips: Clip[]; choose: (c: Clip) =>
                 'With estimates',
                 'Filtered',
                 'Boxes',
-                'Numbered players',
+                'Roster numbers used',
                 'Spells',
               ].map((h) => (
                 <th key={h}>{h}</th>
@@ -1511,7 +1564,7 @@ function Compare({ clips, choose, close }: { clips: Clip[]; choose: (c: Clip) =>
                     <td>{ratio(detected(c.summary) + (c.summary.estimated ?? 0), c.summary.gameplay)}</td>
                     <td>{c.frames - c.summary.gameplay}</td>
                     <td>{c.summary.boxes.toLocaleString()}</td>
-                    <td>{c.summary.roster ? Object.keys(c.summary.roster).length : '—'}</td>
+                    <td>{c.summary.roster ? new Set(Object.values(c.summary.roster)).size : '—'}</td>
                     <td>{c.summary.spells.length}</td>
                   </>
                 ) : (

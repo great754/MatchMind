@@ -98,6 +98,26 @@ class AskTests(unittest.TestCase):
         self.assertIn("official score", self.ask("What's the score?").json()["text"])
         self.assertFalse(self.ask("Show tackles", 80).json()["moments"])
 
+    def test_no_internal_number_fallback_or_shared_stats(self):
+        path = self.root / "sample" / "ready.json"
+        data = json.loads(path.read_text())
+        tracks = path.with_name("tracks.json")
+        timeline = json.loads(tracks.read_text())
+        timeline["summary"] = data["summary"]
+        for f in timeline["frames"]:
+            f["players"] = [{"id": 51 if f["frame"] < 5 else 80}]
+        data["summary"]["roster"] = {"51": 2, "80": 2}
+        tracks.write_text(json.dumps(timeline))
+        path.write_text(json.dumps(data))
+        self.assertIn("0 interceptions", self.ask("Show stats", 51).json()["text"])
+        self.assertIn("1 interception", self.ask("Show stats", 80).json()["text"])
+        del data["summary"]["roster"]
+        tracks.write_text(json.dumps(timeline))
+        path.write_text(json.dumps(data))
+        reply = self.ask("Show stats", 51).json()["text"]
+        self.assertIn("Unnumbered player", reply)
+        self.assertNotIn("#51", reply)
+
     def test_filters_and_source_validation(self):
         self.assertEqual(self.ask("Stats", 2).status_code, 409)
         self.assertEqual(self.ask("Stats", frame=10).status_code, 409)

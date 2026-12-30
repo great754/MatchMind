@@ -157,16 +157,10 @@ def paint(image, frame, trail):
             "Other": "-",
             "Unknown": "?",
         }.get(side(player), "")
-        number = player.get("roster_number", player["id"])
-        tag = (
-            prefix + str(number)
-            if number is not None
-            else (
-                prefix + "~" + str(player["id"])
-                if player["team"] in ("Team A", "Team B")
-                else prefix
-            )
-        )
+        number = player.get("roster_number")
+        tag = prefix
+        if prefix in ("A", "B"):
+            tag += str(number) if number is not None else ""
         if player.get("keeper_team"):
             tag = prefix + " GK"
         if owner:

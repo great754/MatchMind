@@ -15,6 +15,7 @@ from scripts.t1_match_visual import BASE, CLIP, ROOT, source
 from src.vision.t1_evidence import contact_hit
 from src.vision.t1_fusion import clean_ball, repair_islands
 from src.vision.t1_possession import apply_possession
+from src.vision.t1_roster import MatchRoster
 
 
 def read(path):
@@ -156,6 +157,7 @@ def aggregate(out, index, ready, results, visual):
     spells = []
     gaps = []
     seen = {}
+    roster = MatchRoster()
     ownership = {}
     for start, events, baseline, color, repairs in results:
         counts["id_repairs"] += repairs
@@ -168,6 +170,7 @@ def aggregate(out, index, ready, results, visual):
         rows = read(out / f"{start}.gz")["frames"]
         for r in rows:
             j = r["frame"]
+            roster.observe(r)
             if len({p["id"] for p in r["players"]}) != len(r["players"]):
                 raise ValueError(f"Duplicate identity at {j}")
             counts["player_estimates"] += len(r.get("player_estimates", []))
@@ -287,6 +290,7 @@ def aggregate(out, index, ready, results, visual):
         player_estimates=counts["player_estimates"],
         repaired_frames=counts["id_repairs"],
     )
+    roster.assign(s)
     index.update(source_sha256=source_hash, flags="".join(flags), players=seen)
     for key, value in (
         ("index", index),
@@ -354,6 +358,21 @@ def main():
                 print(len(results), result[0], len(result[1]), flush=True)
         aggregate(out, index, ready, results, not args.diagnostic)
         os.link(path, out / "video.mp4")
+        if not args.diagnostic:
+            from src.vision.t1_retention import CHECKPOINT, KitEncoder
+
+            if CHECKPOINT.exists():
+                from scripts.retain_t1_players import long_match
+
+                linked = Path(tmp) / "linked"
+                linked.mkdir()
+                long_match(out, linked, CLIP, ready, KitEncoder())
+                out = linked
+                print(
+                    "Reconnected", len(ready["summary"]["returns"]), "player fragments"
+                )
+            else:
+                print("Soccer-ReID checkpoint absent, using within-shot tracks")
         out.rename(dest)
 
 

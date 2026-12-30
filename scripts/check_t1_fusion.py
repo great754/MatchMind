@@ -1,5 +1,6 @@
 """Regression checks against frozen short exports and sparse source-reviewed passes."""
 
+import gzip
 import json
 from collections import Counter
 from pathlib import Path
@@ -64,6 +65,44 @@ def check_short():
     print("Short clip transfer replay", dict(totals))
 
 
+def check_numbers(path, index, summary):
+    roster = summary["roster"]
+    if not set(roster.values()) <= set(range(1, 23)):
+        raise ValueError("Player number outside the two teams")
+    if set(roster) - index["players"].keys():
+        raise ValueError("Unknown numbered track")
+    spans = {}
+    for start, _ in index["pages"]:
+        with gzip.open(path / f"{start}.gz") as stream:
+            rows = json.load(stream)["frames"]
+        for row in rows:
+            used = set()
+            for p in (*row["players"], *row.get("player_estimates", ())):
+                number = roster.get(str(p["id"]))
+                if number is None:
+                    continue
+                team = p.get("team")
+                if team in ("Team A", "Team B") and (team == "Team A") != (
+                    number <= 11
+                ):
+                    raise ValueError("Player number assigned to opposite team")
+                if number in used:
+                    raise ValueError("Two simultaneous players with the same number")
+                used.add(number)
+                span = spans.setdefault((number, p["id"]), [row["frame"], row["frame"]])
+                span[1] = row["frame"]
+    last = {}
+    for number, start, end in sorted((n, a, b) for (n, _), (a, b) in spans.items()):
+        if last.get(number, -1) >= start:
+            raise ValueError("Number reused during a linked absence")
+        last[number] = end
+    for event in summary["clip_stats"]["events"]:
+        sender = roster.get(str(event.get("player_id")))
+        if sender and sender == roster.get(str(event.get("receiver_id"))):
+            raise ValueError("Both pass participants use the same number")
+    print("Match roster verified", summary["numbering"])
+
+
 def check_long():
     folder = ROOT / NAME
     for version in ("unified", "fusion"):
@@ -101,6 +140,7 @@ def check_long():
         )
         print("mapped", len(index["mapped"]) - index["mapped"].count("-"))
         if version == "fusion":
+            check_numbers(path, index, s)
             sightings = json.loads((path / "sightings.json").read_text())
             if (
                 sightings["source_sha256"] != ready["source_sha256"]

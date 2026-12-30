@@ -105,8 +105,8 @@ test('every T1 short clip has playable frames and an annotated download', async 
   for (const clip of shorts) {
     expect(clip.status, clip.id).toBe('ready');
     const numbers = Object.values(clip.summary.roster);
-    expect(numbers.length).toBeLessThanOrEqual(22);
-    expect(new Set(numbers).size).toBe(numbers.length);
+    expect(new Set(numbers).size).toBeLessThanOrEqual(22);
+    expect(numbers.every(n => Number(n) >= 1 && Number(n) <= 22)).toBeTruthy();
     expect(clip.summary.clip_stats.events).toBeInstanceOf(Array);
     await page.locator('#t1-' + clip.id).click();
     const video = page.locator('video');
@@ -120,6 +120,10 @@ test('every T1 short clip has playable frames and an annotated download', async 
       (target + 0.25) / clip.fps,
     );
     await expect(page.getByRole('slider')).toHaveValue(String(target));
+    const slots = await page.locator('.t1-person[data-player]').evaluateAll(nodes =>
+      nodes.map(node => Number(node.getAttribute('data-player'))));
+    expect(new Set(slots).size).toBe(slots.length);
+    await expect(page.locator('.t1-person text').filter({hasText:/[AB]\?/})).toHaveCount(0);
     await expect(page.locator('.t1-figure')).toHaveText(
       clip.summary.coverage === null
         ? '—'
@@ -269,10 +273,22 @@ test('teammates keep their IDs through the Giroud crossing and backcasts are lab
   await expect(page.locator('.t1-inference-note')).toContainText('before reacquisition');
   const position = async (id: number) =>
     (await page.locator('.t1-person[data-track="' + id + '"]').boundingBox())!.x;
-  await step.fill('398');
-  expect(await position(38)).toBeLessThan(await position(63));
+  // The pass recipient previously changed from 62 to 63 repeatedly here.
+  await step.fill('331');
+  const runner = page.locator('.t1-person[data-track="62"]');
+  await runner.dispatchEvent('click');
+  const number = await runner.getAttribute('data-player');
+  expect(number).toBeTruthy();
+  for (const frame of [332,334,342,349,357,398]) {
+    await step.fill(String(frame));
+    await expect(runner).toBeVisible();
+    await expect(runner).toHaveAttribute('data-player',number!);
+    await expect(page.locator('.t1-focus')).toContainText('#'+number);
+  }
+  expect(await position(38)).toBeLessThan(await position(62));
   await step.fill('425');
-  expect(await position(38)).toBeGreaterThan(await position(63));
+  await expect(runner).toBeVisible();
+  expect(await position(38)).toBeGreaterThan(await position(62));
   await page.locator('#t1-youtube_aQds7_Drif0_19_20_19_35').click();
   await step.fill('186');
   await expect(page.getByLabel('Pitch homography')).toContainText('checked against field markings');
@@ -442,6 +458,54 @@ test('finish inspection distinguishes a recovered ball in the net from a shot cu
   await expect(page.locator('.t1-share tr').filter({ hasText: 'Possible goals' }).locator('td')).toHaveText(['0', '0', '0']);
 });
 
+test('a stale catalog cannot hide the team numbers on the full match', async ({page}) => {
+  await page.route('**/api/cv/t1/catalog', async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    delete json.clips.find((clip:{id:string}) => clip.id === 'tottenham_arsenal_long').summary.roster;
+    await route.fulfill({response,json});
+  });
+  await page.goto('/computer-vision?clip=tottenham_arsenal_long&t=82.145');
+  const players = page.locator('.t1-person:is([data-team="Team A"],[data-team="Team B"])');
+  await expect(players.first()).toBeVisible({timeout:20000});
+  const numbers = await players.locator('text').allTextContents();
+  expect(numbers.length).toBeGreaterThanOrEqual(12);
+  expect(numbers.every(tag => /^(A([1-9]|1[01])|B(1[2-9]|2[012]))$/.test(tag))).toBeTruthy();
+  expect(new Set(numbers).size).toBe(numbers.length);
+  await expect.poll(() => page.locator('video').evaluate((v: HTMLVideoElement) =>
+    !v.seeking && v.readyState >= 2 && Math.floor(v.currentTime * 50) === 4107)).toBeTruthy();
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await page.screenshot({path:'../outputs/t1/numbered-match.png'});
+});
+
+test('a selected player keeps focus on both sides of a camera break', async ({page,request}) => {
+  const root = '/api/cv/t1/tottenham_arsenal_long';
+  const info = await (await request.get(root + '/summary')).json();
+  test.skip(!info.summary.returns, 'Needs a retention export');
+  const roster = info.summary.roster;
+  expect([...new Set(Object.values(roster))].sort((a,b)=>Number(a)-Number(b))).toEqual(Array.from({length:22},(_,i)=>i+1));
+  const link = info.summary.returns.find((r: {reason:string,id:number}) => r.reason === 'cut' && roster[r.id]);
+  expect(link).toBeTruthy();
+  await page.goto(`/computer-vision?clip=tottenham_arsenal_long&track=${link.id}&t=${(link.from+0.25)/info.fps}`);
+  const slider = page.getByRole('slider', {name:'Seek frame'});
+  await expect(slider).toHaveValue(String(link.from),{timeout:20000});
+  const player = page.locator('.t1-person[data-track="'+link.id+'"]');
+  await expect(player).toBeVisible({timeout:20000});
+  await expect(player).toHaveAttribute('data-player',String(roster[link.id]));
+  await expect(page.locator('.t1-focus')).toContainText('#'+roster[link.id]);
+  const buttons = page.locator('.t1-return').filter({hasText:'Camera break'}).first();
+  await buttons.getByText('Player returns').click();
+  await expect(slider).toHaveValue(String(link.to));
+  await expect(player).toBeVisible({timeout:20000});
+  await expect(player).toHaveAttribute('data-player',String(roster[link.id]));
+  await expect(page.locator('.t1-focus')).toContainText('#'+roster[link.id]);
+  await page.getByText('Show my player’s stats').click();
+  await expect(page.locator('.t1-response')).toContainText('Player #'+roster[link.id]);
+  await buttons.getByText('Last sighting').click();
+  await expect(slider).toHaveValue(String(link.from));
+  await expect(player).toBeVisible();
+});
+
 test('one match clock preserves player focus, passes and questions', async ({page,request}) => {
   const root = '/api/cv/t1/tottenham_arsenal_long';
   const info = await (await request.get(root + '/summary')).json();
@@ -460,14 +524,14 @@ test('one match clock preserves player focus, passes and questions', async ({pag
     await expect(page.locator('.t1-share button.t1-jump')).toHaveCount(total);
   }
   await slider.fill('25029');
-  const ids = await page.locator('.t1-person').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-player')));
+  const ids = await page.locator('.t1-person[data-player]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-track')));
   await slider.fill('25030');
-  const after = await page.locator('.t1-person').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-player')));
+  const after = await page.locator('.t1-person[data-player]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-track')));
   const shared=after.find(id=>ids.includes(id));
   expect(shared).toBeTruthy();
-  await page.locator('.t1-person[data-player="'+shared+'"]').dispatchEvent('click');
+  await page.locator('.t1-person[data-track="'+shared+'"]').dispatchEvent('click');
   await slider.fill('25029');
-  await expect(page.locator('.t1-focus')).toContainText('#'+shared);
+  await expect(page.locator('.t1-focus')).toContainText('#'+info.summary.roster[shared!]);
   await page.getByText('Show my player’s stats').click();
   await expect(page.locator('.t1-response')).toContainText('visible');
   const pass = page.locator('.t1-share button').filter({hasText:'Pass #'}).first();

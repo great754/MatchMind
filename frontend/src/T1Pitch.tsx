@@ -147,8 +147,9 @@ export function PitchGuides({ h }: { h: number[] }) {
 export type Roster = Record<string, number>;
 
 export function playerLabel(roster: Roster | undefined, id: number | null | undefined) {
-  const number = id == null ? undefined : roster ? roster[id] : id;
-  return number == null ? (id == null ? 'Unassigned' : '~' + id) : '#' + number;
+  if (id == null) return 'Unassigned';
+  const number = roster?.[id];
+  return number == null ? '–' : '#' + number;
 }
 
 type Props = {

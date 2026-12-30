@@ -75,8 +75,12 @@ def answer(folder, item, stats, request):
     def label(pid):
         if pid is None:
             return "Unassigned"
-        number = roster.get(str(pid)) if roster is not None else pid
-        return f"Player #{number}" if number is not None else f"Track ~{pid}"
+        if pid in stats.get("keeper_ids", []):
+            return "Goalkeeper"
+        number = roster.get(str(pid)) if roster else None
+        if type(number) is int and 1 <= number <= 22:
+            return f"Player #{number}"
+        return "Unnumbered player"
 
     def reply(text, moments=(), video=False):
         return {
@@ -100,7 +104,7 @@ def answer(folder, item, stats, request):
         )
     if re.search(r"\b(jersey|shirt number|real name|who is this player)\b", q):
         return reply(
-            "The numbers identify tracks within this clip. I don’t have verified names or shirt numbers."
+            "Team A uses 1–11 and Team B uses 12–22. In a full match a number can be reused after a track ends. I follow your selected track. I don’t have verified names or shirt numbers."
         )
     if re.search(r"\b(coverage|ball detection|ball tracking)\b", q):
         seen = stats["observed"] + stats.get("recovered", 0)

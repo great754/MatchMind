@@ -1,5 +1,102 @@
 # T1 · Computer Vision tracking, teams and possession
 
+## Player numbers through occlusion and camera movement
+
+[Watch Giroud #11 at 13.25 s](http://127.0.0.1:5173/computer-vision?clip=giroud&t=13.25&track=62) or [follow #19 in Tottenham–Arsenal at 3:08](http://127.0.0.1:5173/computer-vision?clip=tottenham_arsenal_long&t=188.205&track=463). Ask returned the same player and stats at Giroud frames 331 and 357 and at match frames 9,410 and 9,487. The URL carries an internal track key. The overlay uses 11 numbers per team. A number can be reused after an unrelated track ends. These numbers are estimates and may differ from actual shirt numbers.
+
+T1 now scores returns up to 3.5 seconds using normalized previous position (50%), path prediction from both ends (32%) and masked body appearance from the existing M10 encoder (18%), with separate time, size and ambiguity checks. Within a shot, the previous foot position moves with the camera. Across a cut, the comparison requires pitch coordinates and appearance. Longer gaps retain stricter checks. An additional pass checks for brief changes on a continuous path, including measured fragments between missed frames. It can correct a few boxes without joining the entire histories of two players. Local repairs stop at shot and page boundaries. No new player detections are created.
+
+### Checks on exported recordings
+
+The diagnostic flags an immediate change of display number between isolated same-team detections of similar height. The previous and next feet must be each other's nearest match after camera compensation, within 0.2 body heights, with no competing detection within 0.4. This measures visible flicker under specific conditions. It can miss swaps in crowds and can flag genuine changes.
+
+| Recording | Flags before | Flags after |
+| --- | ---: | ---: |
+| Giroud | 20 | 5 |
+| Southampton | 4 | 0 |
+| Team Goal | 2 | 0 |
+| All 23 short clips | 55 | 12 |
+| Tottenham–Arsenal | 293 | 244 |
+
+The short clips have 13 internal handoffs in this check, 12 of which change the displayed number. Their 133 local reassignments and 29 linked returns leave 998 internal tracks. Full-match returns increased from 386 to 442, including 169 across breaks, 70 near the image edge and 203 across other gaps. The match has 418 local box reassignments, 5,395 tracks and 33,774 estimated positions. Every linked match return has a number. Numbered team detections total 1,038,315 of 1,041,367 in the match and 86,964 of 87,246 in the short clips. The roster check found no simultaneous duplicate numbers. The match retains 142 estimated completed passes, two interceptions and eight shot candidates. Southampton and Team Goal each retain nine estimated completions and zero interceptions.
+
+### Simulated interruptions
+
+The 139 comparison windows use separate pages from the 72 development windows in the same match. The reference comes from uninterrupted tracker IDs. No human-verified identity accuracy or independent-match generalization is established.
+
+| Hidden interval | Continuous references | Previous scoring | Position-weighted scoring |
+| --- | ---: | ---: | ---: |
+| 1 second | 446 | 284 | 303 |
+| 3 seconds | 301 | 110 | 165 |
+| 5 seconds | 174 | 38 | 38 |
+| Total | 921 | 432 (46.9%) | 506 (54.9%) |
+
+Both methods produced 11 conflicts involving continuous references. Including fragmented references, agreements increased from 651 to 808 and disagreements from 59 to 71. A separate relaxed five-second experiment increased recovery from 38 to 48 but raised continuous-reference conflicts from two to five. It was rejected. In a separate check, an artificial ID replaced one uninterrupted player's ID for 1, 5 or 15 frames in each of 1,070 windows. The local repair recovered 865 full fragments, including 334 of 535 with both boundary detections removed. No injected fragment went to a different reference. This test measures recovery from known disruptions and cannot certify real player identities.
+
+### Reproduction
+
+Use the T1 runtime and local exports. The upgrade skips completed timelines and keeps prior linked exports in `outputs/t1/before-position-retention`. The comparison also needs the original unlinked `outputs/t1/before-retention` timeline and frozen M10 weights. The switches and interruptions commands use local tracking data alone. The comparison used cached features from the same encoder. Verified 133 Python tests, 17 browser tests, 24 ready recordings, HTTP 200 for health and readiness, and HTTP 206 for match playback.
+
+```sh
+python -m scripts.retain_t1_players --publish
+python -m scripts.check_t1_retention --switches
+python -m scripts.check_t1_retention --interruptions
+python -m scripts.check_t1_retention --step 1 --comparison-pages
+python -m scripts.verify_t1_library
+python -m scripts.check_t1_fusion
+python -m unittest tests/test*t1*.py tests/test_unified_match.py tests/test_output_archive.py
+cd frontend
+node node_modules/@playwright/test/cli.js test --config playwright.t1.config.ts --reporter=line
+```
+
+## Earlier player retention across camera breaks and pans
+
+The counts and example selections below refer to the previous export. Use the links above for the current roster.
+
+[Follow Team B #13 at 3:08.20](http://127.0.0.1:5173/computer-vision?clip=tottenham_arsenal_long&t=188.205&track=381). Use **Last sighting** and **Player returns**. The first pair jumps between frames 9,410 and 9,487. The next pair spans frames 9,645 to 9,753. The pitch, player panel and Ask use the same linked track. The URL uses the internal key 381.
+
+[Inspect the play at 1:22.14](http://127.0.0.1:5173/computer-vision?clip=tottenham_arsenal_long&t=82.145). All 13 team-classified players in frame 4107 have different numbers. [Chrome capture](../outputs/t1/numbered-match.png). [Follow Team A #1 through a newly linked return](http://127.0.0.1:5173/computer-vision?clip=tottenham_arsenal_long&t=188.205&track=446). Local Ask reported the same player and 17.04 seconds of visibility at frames 9410 and 9487.
+
+**Eleven numbers per team.** Team A uses 1–11 and Team B uses 12–22. The previous nine-second reservation blocked incoming players even when the departing track never returned. The exporter now assigns numbers to the entire linked timeline, including inferred positions and gaps. Tracks that overlap or take opposite ends of a pass must use different numbers. Other tracks can reuse a free number. Selection, Ask and statistics follow the underlying track. A team letter alone marks an unresolved assignment, including excess detections. GK marks an estimated goalkeeper. Numbers are tracking labels. Actual identities and shirt numbers remain unverified.
+
+The full-match viewer refreshes the roster on open and focus. Short clips use the summary from the loaded timeline. The overlay waits for video seeking to finish.
+
+| Verified export | Previous numbered team boxes | Current numbered team boxes |
+| --- | ---: | ---: |
+| Tottenham–Arsenal | 880,132 / 1,041,367 (84.52%) | 1,038,329 / 1,041,367 (99.71%) |
+| 23 short clips | 81,894 / 87,246 (93.87%) | 86,964 / 87,246 (99.68%) |
+
+These counts exclude Unknown and Other. The check found zero simultaneous duplicate numbers and zero assignments to the opposing team. The full match retains all 1,298,297 measured boxes, 34,187 estimated positions, 142 estimated completed passes, two interceptions and eight shot candidates. The short clips have 56 estimated completions including nine each for Southampton and Team Goal.
+
+**Return matching.** T1 searches up to nine seconds after a disappearance. The frozen M10 Soccer-ReID encoder compares several head-masked body crops. At a camera break the tracker compares pitch positions and integrates velocities from both sides of the gap for up to 2.5 seconds. It keeps clear reciprocal matches first, then solves competing pairings together with the option to leave a track unmatched. It checks how much the best assignment would change if each proposed link were forbidden. Ambiguous pairings can stay separate. No new observations are created across a camera break.
+
+The previously retained match had 354 links including 112 across camera breaks or filtered spans. The second pass added 32 links including 29 across breaks. All 386 linked returns now have numbers. Of these, 141 span breaks, 61 occur near the edge of view and 184 cover other gaps. The 5,468 remaining internal fragments are separate selection keys. The short clips retain 14 links. Camera breaks include filtered spans and do not always represent actual edits.
+
+**Development check.** The same 72 windows from this match were used to compare the previous and updated methods. All players were hidden for one, three or five seconds and given new IDs on return. Reference IDs came from the uninterrupted tracker. Human identity accuracy on real cuts remains unknown.
+
+| Simulated absence | Continuous tracks | Rejoined before | Rejoined now |
+| --- | ---: | ---: | ---: |
+| 1 s | 185 | 75 | 84 |
+| 3 s | 148 | 42 | 51 |
+| 5 s | 111 | 13 | 16 |
+| Total | 444 | 130 | 151 |
+
+One link conflicted with a continuous track under each method. Including fragmented tracks, agreement rose from 207 to 247 links and disagreements rose from 30 to 38. Longer gaps and similar teammates still need human review.
+
+**Reproduction.** Run from the repository root with the T1 runtime. The restore command is only needed if the 2.5 MB M10 checkpoint is archived. The retained-export upgrade preserves prior outputs under `outputs/t1/before-joint-retention` and skips completed upgrades. The benchmark uses the original unlinked timeline in `outputs/t1/before-retention`. The number refresh is optional for regenerating overlays. Verification passed for all 23 short movies across 8,051 frames, the full-match index and pages, 130 Python tests, 17 Chrome tests and the frontend build. The build retained a bundle-size warning. All 24 recordings were ready through the frontend proxy, health and readiness returned 200, and the video range request returned 206.
+
+```sh
+python -m scripts.archive_outputs_to_azure --restore eeb778c92cd42033c68a9e2d064cd5e4774ec2ba22101ea3a48c0833b71d9070 ml/soccer_reid_m10/run_moderate/epoch_06.pth
+python -m scripts.retain_t1_players --publish
+python -m scripts.check_t1_retention --step 3 --start 0
+python -m scripts.verify_t1_library
+python -m scripts.check_t1_fusion
+python -m unittest tests/test*t1*.py tests/test_unified_match.py tests/test_output_archive.py
+cd frontend
+npm run build
+node node_modules/@playwright/test/cli.js test --config playwright.t1.config.ts --reporter=line
+```
+
 ## Motion-guided recovery and pass review
 
 [Open the passage at 7:59](http://127.0.0.1:5173/computer-vision?clip=tottenham_arsenal_long&t=479). Open **Completed passes** to follow the transfer between red shirts at frames 23,961–24,001. The pitch projection helps distinguish a pass away from the camera from short movement on screen. The tracker found contact evidence on 18 of 41 frames. The middle of this pass is still uncertain.

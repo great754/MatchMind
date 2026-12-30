@@ -549,7 +549,7 @@ def bridge_players(frames, offsets, clip):
     return total
 
 
-def _roster(frames, counts, fps, participants=()):
+def _roster(frames, counts, fps, participants=(), events=()):
     """Reserve one number per supported path for the entire short clip."""
     votes = {team: Counter() for team in TEAMS}
     for f in frames:
@@ -575,6 +575,16 @@ def _roster(frames, counts, fps, participants=()):
                     break
         for number, key in enumerate(candidates[:11], 1 + side * 11):
             roster[str(key)] = number
+    # Keep established numbers where possible. A short-lived player can use
+    # a free number after its previous track has left the field of view.
+    from src.vision.t1_roster import MatchRoster
+
+    timeline = MatchRoster()
+    for i, f in enumerate(frames):
+        timeline.observe({**f, "frame": i})
+    stats = {"clip_stats": {"events": events}}
+    timeline.assign(stats, roster, participants)
+    roster = stats["roster"]
     for f in frames:
         for p in f["players"]:
             p["roster_number"] = roster.get(str(p["id"]))
@@ -596,7 +606,9 @@ def number_participants(result, fps):
         for pid, n in controlled.items()
         if pid is not None and n >= max(4, round(0.28 * fps))
     )
-    summary["roster"] = _roster(frames, counts, fps, participants)
+    summary["roster"] = _roster(
+        frames, counts, fps, participants, summary["clip_stats"]["events"]
+    )
 
 
 def restore_sources(result):
@@ -800,6 +812,8 @@ def _resolve_teammates(frames, mapping, sides, fps, preview=None):
 
 def stabilize(result, clip, preview=None):
     frames = result["frames"]
+    result["summary"].pop("returns", None)
+    result["summary"].pop("reid_sha256", None)
     restore_sources(result)
     groups = defaultdict(list)
     offset = camera_motion(frames, clip, preview)

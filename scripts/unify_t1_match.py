@@ -7,6 +7,8 @@ from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from src.vision.t1_roster import MatchRoster
+
 ROOT = Path("outputs/t1/library")
 NAME = "tottenham_arsenal_long"
 
@@ -56,9 +58,10 @@ def build(root, name, out):
         raise ValueError("Incomplete match")
     stats = {k: base[k] for k in ("frames", "fps", "filtered_frames", "gameplay")}
     stats.update(unified=True, thresholds={}, spells=[], gaps=[], longest_streak=0)
-    actions = dict(events=[], unresolved=0, flight_frames=0, visual_review=True)
+    actions = {"events": [], "unresolved": 0, "flight_frames": 0, "visual_review": True}
     counts = Counter()
     labels = Counter()
+    roster = MatchRoster()
     teams = {key: Counter() for key in ("Team A", "Team B")}
     seen = {}
     carriers = {}
@@ -108,6 +111,7 @@ def build(root, name, out):
                 labels[p["team"]] += 1
                 for key in ("source_id", "shirt", "roster_number", "kit_margin"):
                     p.pop(key, None)
+            roster.observe(r)
             if r.get("on_ball"):
                 carriers[j] = r["on_ball"]
             if r.get("pitch"):
@@ -175,19 +179,20 @@ def build(root, name, out):
         team_possession=teams,
         clip_stats=actions,
     )
+    roster.assign(stats)
     for file, obj in (
         ("ready", {"source_sha256": source, "summary": stats}),
         (
             "index",
-            dict(
-                source_sha256=source,
-                pages=pages,
-                flags="".join(flags),
-                mapped="".join(mapped),
-                players=seen,
-            ),
+            {
+                "source_sha256": source,
+                "pages": pages,
+                "flags": "".join(flags),
+                "mapped": "".join(mapped),
+                "players": seen,
+            },
         ),
-        ("sightings", dict(source_sha256=source, players=seen, carriers=carriers)),
+        ("sightings", {"source_sha256": source, "players": seen, "carriers": carriers}),
     ):
         (out / f"{file}.json").write_text(json.dumps(obj, allow_nan=False))
     print(counts, links, len(seen), Counter(e["kind"] for e in actions["events"]))

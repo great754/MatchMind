@@ -255,11 +255,22 @@ def verify(name, clip):
             ids = Counter()
             roster = summary["roster"]
             slots = set(roster.values())
-            if len(slots) != len(roster) or not slots.issubset(range(1, 23)):
+            if not slots.issubset(range(1, 23)):
                 raise ValueError(f"{name} duplicate or invalid roster number")
             returns = 0
             last_seen = {}
+            spans = {}
             for f in frames:
+                assigned = set()
+                for player in (*f["players"], *f.get("player_estimates", ())):
+                    slot = roster.get(str(player["id"]))
+                    if slot is None:
+                        continue
+                    if slot in assigned:
+                        raise ValueError(f"{name} duplicate player number")
+                    assigned.add(slot)
+                    key = (slot, player["id"])
+                    spans.setdefault(key, [f["frame"], f["frame"]])[1] = f["frame"]
                 for p in f["players"]:
                     number = roster.get(str(p["id"]))
                     if p["roster_number"] != number:
@@ -286,6 +297,11 @@ def verify(name, clip):
                     or f["on_ball"]["player_id"] != f["owner"]
                 ):
                     raise ValueError(f"{name} unsupported possession")
+            last = {}
+            for slot, a, b in sorted((n, a, b) for (n, _), (a, b) in spans.items()):
+                if last.get(slot, -1) >= a:
+                    raise ValueError(f"{name} number reused inside track lifetime")
+                last[slot] = b
             for key, number in roster.items():
                 if teams.get(int(key)) != ("Team A" if number <= 11 else "Team B"):
                     raise ValueError(f"{name} roster assigned across kits")
@@ -321,7 +337,7 @@ def verify(name, clip):
                 ):
                     raise ValueError(f"{name} invalid transfer endpoints")
             counts.update(
-                roster_players=len(roster),
+                roster_players=len(slots),
                 predicted_returns=returns,
                 identity_links=summary["identity_links"],
                 interceptions=sum(
