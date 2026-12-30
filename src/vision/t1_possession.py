@@ -80,6 +80,11 @@ def _clip_stats(possession, transfers, motion, config, tracks):
                 "team": team,
                 "player_id": sender,
                 "receiver_id": receiver,
+                **(
+                    {"ground_evidence": True}
+                    if getattr(t, "ground_evidence", False) is True
+                    else {}
+                ),
                 **({"reception": t.reception} if hasattr(t, "reception") else {}),
                 **(
                     {

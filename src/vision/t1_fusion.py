@@ -251,7 +251,318 @@ def path(rows, layers, fps, width):
     return result
 
 
-def clean_ball(rows, clip, detections, components):
+def extend_flight(rows, selected, layers, pan, fps, width):
+    """Recover the visible part of a flight on either side of a long gap.
+
+    Use a short velocity history in the moving camera's coordinate system.
+    A run must start beside a detector fix, move independently of players,
+    and have a single plausible optical peak at each accepted position.
+    """
+    unit = width / 1280
+    updates = {}
+    anchors = [i for i, h in enumerate(selected) if h]
+
+    def stable(i):
+        return selected[i]["center"] - pan[i]
+
+    for a, b in zip([-1, *anchors], [*anchors, len(rows)], strict=True):
+        if b - a < 0.18 * fps:
+            continue
+        for start, step in ((a, 1), (b, -1)):
+            history = []
+            for i in range(start, start - step * round(0.22 * fps), -step):
+                if not 0 <= i < len(rows):
+                    break
+                h = selected[i]
+                if h and (h.get("chroma_match") or h.get("corroborated")):
+                    history.append(i)
+            if (
+                len(history) < 4
+                or history[0] != start
+                or not any(selected[i].get("chroma_match") for i in history)
+            ):
+                continue
+            diameter = float(np.median([min(selected[i]["bbox"][2:]) for i in history]))
+            if not 3 * unit <= diameter <= 18 * unit:
+                continue
+            span = abs(start - history[-1])
+            position = stable(start)
+            speed = (position - stable(history[-1])) / span
+            if not 70 * unit < hypot(*speed) * fps < 960 * unit:
+                continue
+            if (
+                max(dist(stable(i), position - speed * abs(start - i)) for i in history)
+                > diameter
+            ):
+                continue
+            last = start
+            path = []
+            for dt in range(1, min(b - a, round(0.65 * fps) + 1)):
+                j = start + step * dt
+                gap = abs(j - last)
+                if gap > max(2, round(0.08 * fps)):
+                    break
+                predicted = position + speed * gap + pan[j]
+                options = []
+                for h, _ in layers[j]:
+                    if not h.get("visual_component") or h["score"] < 0.48:
+                        continue
+                    if not 0.52 * diameter <= min(h["bbox"][2:]) <= 1.6 * diameter:
+                        continue
+                    if dist(predicted, h["center"]) < 0.68 * diameter + gap * unit:
+                        options.append(h)
+                if len(options) > 1:
+                    break
+                if not options:
+                    continue
+                h = options[0]
+                pt = h["center"] - pan[j]
+                v = (pt - position) / gap
+                if dist(speed, v) > diameter * 0.58 or any(
+                    dist(h["center"], p["foot"]) < 0.42 * p["box"][3]
+                    for p in rows[j]["players"]
+                ):
+                    break
+                speed = 0.65 * speed + 0.35 * v
+                position = pt
+                last = j
+                path.append((j, h))
+            if (
+                len(path) < max(4, 0.6 * abs(last - start))
+                or dist(position, stable(start)) < 2 * diameter
+            ):
+                continue
+            for j, h in path:
+                updates.setdefault(j, []).append(h)
+    return {
+        i: dict(
+            options[0], corroborated=True, motion_search=True, flight_extension=True
+        )
+        for i, options in updates.items()
+        if all(h == options[0] for h in options)
+    }
+
+
+def recover_motion(rows, selected, components, pan, fps, width):
+    """Look for real, faint peaks along a trajectory supported in both directions.
+
+    Learn ball size and colour from nearby paired observations. Require a
+    unique moving component or coherent support on both sides of a gap.
+    All search windows use the frozen first pass.
+    """
+    scale = width / 1280
+    anchors = [i for i, h in enumerate(selected) if h]
+    updates = {}
+    for n, (a, b) in enumerate(pairwise(anchors)):
+        if b - a < 2 or b - a > 1.35 * fps:
+            continue
+        left = anchors[max(0, n - 6) : n + 1]
+        right = anchors[n + 1 : n + 8]
+        if min(len(left), len(right)) < 2:
+            continue
+        bounds = [
+            k
+            for k in left + right
+            if min(abs(k - a), abs(k - b)) < 0.36 * fps
+            and (selected[k].get("chroma_match") or selected[k].get("corroborated"))
+        ]
+        if (
+            len(bounds) < 4
+            or not any(k <= a for k in bounds)
+            or not any(k >= b for k in bounds)
+        ):
+            continue
+        diam = float(np.median([min(selected[k]["bbox"][2:]) for k in bounds]))
+        if not 3 * scale <= diam <= 20 * scale:
+            continue
+        origin = selected[a]["center"] - pan[a]
+        dest = selected[b]["center"] - pan[b]
+        velocity = (dest - origin) / (b - a)
+        if hypot(*velocity) * fps > 1050 * scale:
+            continue
+        close = {}
+        for j in range(a + 1, b):
+            predicted = origin + velocity * (j - a) + pan[j]
+            radius = min(1.8 * diam, 0.55 * diam + min(j - a, b - j) * 0.95 * scale)
+            choices = []
+            for x, y, w, h, contrast, chroma, area in components[j]:
+                if (
+                    contrast < 26
+                    or chroma < 78
+                    or area < 0.26 * w * h
+                    or not 0.48 * diam <= min(w, h) <= 1.65 * diam
+                    or max(w, h) > 2.4 * diam
+                ):
+                    continue
+                center = [x + w / 2, y + h / 2]
+                error = dist(center, predicted)
+                if error > radius:
+                    continue
+                if any(
+                    u < center[0] < u + pw and v < center[1] < v + 0.63 * ph
+                    for u, v, pw, ph in (p["box"] for p in rows[j]["players"])
+                ):
+                    continue
+                q = (
+                    min(1, chroma / 125)
+                    * min(1, contrast / 50)
+                    * min(1, area / (0.50 * w * h))
+                )
+                choices.append((q - 0.42 * error / radius, center, [x, y, w, h], q))
+            choices.sort(reverse=True)
+            if (
+                not choices
+                or choices[0][0] < 0.17
+                or (len(choices) > 1 and choices[0][0] - choices[1][0] < 0.14)
+            ):
+                continue
+            _, center, box, q = choices[0]
+            close[j] = {
+                "center": center,
+                "bbox": box,
+                "score": q,
+                "visual_component": True,
+                "corroborated": True,
+                "motion_search": True,
+            }
+        if len(close) < 0.28 * (b - a - 1):
+            continue
+        support = {a: selected[a], **close, b: selected[b]}
+        for j, h in close.items():
+            center = h["center"] - pan[j]
+            adjacent = [
+                k
+                for k in range(j - round(0.1 * fps), j + round(0.1 * fps) + 1)
+                if k != j
+                and k in support
+                and dist(center + velocity * (k - j), support[k]["center"] - pan[k])
+                < 0.72 * diam
+            ]
+            if len(adjacent) >= 2 and (b - a < 0.32 * fps or len(adjacent) >= 4):
+                updates[j] = h
+    for j, h in updates.items():
+        selected[j] = h
+
+
+def pixel_peak(image, predicted, diameter, radius):
+    """Measure a compact yellow core relative to a surrounding ring.
+
+    Work on native pixels so a shirt touching the ball cannot merge the
+    entire connected component. Refuse broad patches and ambiguous peaks.
+    """
+    import cv2
+
+    x, y = map(round, predicted)
+    margin = round(radius + 1.6 * diameter)
+    if (
+        x < margin
+        or y < margin
+        or x + margin >= image.shape[1]
+        or y + margin >= image.shape[0]
+    ):
+        return None
+    crop = image[y - margin : y + margin + 1, x - margin : x + margin + 1].astype(
+        np.float32
+    )
+    b, g, r = cv2.split(crop)
+    light = np.minimum(r, g)
+    signal = np.clip(light - b - 62, 0, 100) * np.clip((light - 103) / 68, 0, 1)
+    signal[np.abs(g - r) > 85] = 0
+    inner = max(3, round(0.32 * diameter) * 2 + 1)
+    outer = round(1.04 * diameter) * 2 + 1
+    local = cv2.blur(signal, (inner, inner))
+    ring = (cv2.blur(signal, (outer, outer)) * outer**2 - local * inner**2) / (
+        outer**2 - inner**2
+    )
+    contrast = local - ring
+    yy, xx = np.indices(signal.shape)
+    delta = np.hypot(xx + x - margin - predicted[0], yy + y - margin - predicted[1])
+    merit = contrast - 10 * delta / radius
+    merit[delta > radius] = -np.inf
+    sy, sx = np.unravel_index(merit.argmax(), merit.shape)
+    if local[sy, sx] < 35 or contrast[sy, sx] < 28 or ring[sy, sx] > 19:
+        return None
+    distance = np.hypot(xx - sx, yy - sy)
+    if np.any((distance > diameter) & (merit > merit[sy, sx] - 12)):
+        return None
+    weights = np.where(distance < 0.74 * diameter, np.maximum(signal - 16, 0), 0)
+    mass = weights.sum()
+    if mass < 8 * diameter**2:
+        return None
+    u = float((weights * xx).sum() / mass) + x - margin
+    v = float((weights * yy).sum() / mass) + y - margin
+    size = float(
+        2
+        * np.sqrt(
+            ((xx - sx) ** 2 * weights + (yy - sy) ** 2 * weights).sum() * 2 / mass
+        )
+    )
+    if not 0.5 * diameter < size < 1.6 * diameter or dist((u, v), predicted) > radius:
+        return None
+    return {
+        "center": [u, v],
+        "bbox": [u - size / 2, v - size / 2, size, size],
+        "score": min(0.95, float(contrast[sy, sx]) / 72),
+        "visual_component": True,
+        "motion_search": True,
+        "pixel_search": True,
+        "corroborated": True,
+    }
+
+
+def search_pixels(rows, selected, pan, fps, width, read_frame):
+    # Use the same frozen anchors as the other searches. No estimated
+    # point can become a detection unless it contains a measured core.
+    anchors = [
+        i
+        for i, h in enumerate(selected)
+        if h and (h.get("chroma_match") or h.get("corroborated"))
+    ]
+    updates = {}
+    for n, (a, b) in enumerate(pairwise(anchors)):
+        if not 2 <= b - a <= 1.6 * fps:
+            continue
+        nearby = [
+            k
+            for k in anchors[max(0, n - 5) : n + 7]
+            if min(abs(a - k), abs(b - k)) < 0.32 * fps
+        ]
+        if len(nearby) < 5 or not any(selected[k].get("chroma_match") for k in nearby):
+            continue
+        diameter = float(np.median([min(selected[k]["bbox"][2:]) for k in nearby]))
+        if not 3 * width / 1280 <= diameter <= 19 * width / 1280:
+            continue
+        origin = selected[a]["center"] - pan[a]
+        velocity = (selected[b]["center"] - pan[b] - origin) / (b - a)
+        if hypot(*velocity) * fps > 1050 * width / 1280:
+            continue
+        found = {}
+        for j in range(a + 1, b):
+            if selected[j]:
+                continue
+            target = origin + velocity * (j - a) + pan[j]
+            radius = min(
+                2.2 * diameter, 0.7 * diameter + min(j - a, b - j) * 1.25 * width / 1280
+            )
+            h = pixel_peak(read_frame(rows[j]["frame"]), target, diameter, radius)
+            if h:
+                found[j] = h
+        support = {a: selected[a], b: selected[b], **found}
+        for j, h in found.items():
+            relative = h["center"] - pan[j]
+            adjacent = sum(
+                k != j
+                and abs(k - j) <= 0.12 * fps
+                and dist(relative + velocity * (k - j), other["center"] - pan[k])
+                < 0.72 * diameter
+                for k, other in support.items()
+            )
+            if adjacent >= min(4, b - a):
+                updates[j] = h
+    return updates
+
+
+def clean_ball(rows, clip, detections, components, read_frame=None):
     width = clip["width"]
     fps = clip["fps"]
     use_color = color_support(detections, components, width)
@@ -295,6 +606,21 @@ def clean_ball(rows, clip, detections, components):
         segment = rows[start:end]
         selected = path(segment, layers[start:end], fps, width)
         offsets = np.cumsum([r.get("field_pan", r["pan"]) for r in segment], axis=0)
+        if use_color:
+            pixels = (
+                search_pixels(segment, selected, offsets, fps, width, read_frame)
+                if read_frame
+                else {}
+            )
+            flight = extend_flight(
+                segment, selected, layers[start:end], offsets, fps, width
+            )
+            recover_motion(
+                segment, selected, components[start:end], offsets, fps, width
+            )
+            for i, h in (flight | pixels).items():
+                if not selected[i]:
+                    selected[i] = h
         for r, h in zip(segment, selected, strict=True):
             if not h:
                 continue

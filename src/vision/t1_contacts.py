@@ -410,7 +410,7 @@ def _distinct_transfer(
     frames, columns, hits, start, end, sender, receiver, height, fps
 ):
     """A short change of tracker number needs two physically distinct players."""
-    if end - start > 0.65 * fps:
+    if end - start > 1.1 * fps:
         return True
     separated = 0
     close = [False, False]
@@ -436,7 +436,152 @@ def _distinct_transfer(
                 and dist(hits[j]["center"], feet[pid]) < 0.65 * height
             ):
                 close[k] = True
+    if end - start > 0.65 * fps:
+        # A genuine through ball may leave the sender off-screen. A
+        # fragmented dribble instead loses both the ball and the ID.
+        return separated >= 2 or (
+            all(close)
+            and sum(bool(h) for h in hits[start : end + 1]) > 0.8 * (end - start)
+        )
     return separated >= 2 and all(close)
+
+
+def _release_supported(near, breaks, start, sender, fps):
+    # Reject sustained proximity without a close approach. Short
+    # one-touch releases already required a velocity change.
+    distances = []
+    for k in range(start, max(-1, start - round(0.25 * fps) - 1), -1):
+        if breaks[k]:
+            break
+        if near[k] and near[k].key == sender:
+            distances.append(near[k].distance)
+    return len(distances) < 3 or min(distances) < 0.46
+
+
+def _disrupted_flight(near, points, start, end, sides, sender, fps):
+    """Withhold a completion if a challenge materially alters ball velocity."""
+    window = max(2, round(0.20 * fps))
+    for j in range(start + window, end - window + 1):
+        c = near[j]
+        if not c or c.distance > 0.53 or sides[c.key] == sides[sender]:
+            continue
+        if sum(bool(p and p.key == c.key) for p in near[j - 2 : j + 3]) < 2:
+            continue
+
+        def speed(direction, j=j, c=c):
+            indices = j + np.arange(max(1, window // 2), window + 1) * direction
+            valid = indices[np.isfinite(points[indices]).all(axis=1)]
+            if len(valid) < 4:
+                return None
+            return (
+                np.median((points[valid] - points[j]) / (valid - j)[:, None], axis=0)
+                * fps
+                / c.height
+            )
+
+        incoming, outgoing = speed(-1), speed(1)
+        if incoming is None or outgoing is None:
+            continue
+        before, after = hypot(*incoming), hypot(*outgoing)
+        if after > max(2.1, 2.25 * before) or (
+            min(before, after) > 1.5 and incoming @ outgoing < 0.55 * before * after
+        ):
+            return True
+    return False
+
+
+def _ground_transfer(frames, hits, columns, records, start, end, sender, receiver, fps):
+    """Confirm foreshortened transfers from measured ground motion and two holds."""
+    if not 0.26 * fps <= end - start <= 2.6 * fps:
+        return False
+
+    def project(i, pt):
+        h = frames[i].get("pitch")
+        if not h:
+            return None
+        x, y, z = np.reshape(h["h"], (3, 3)) @ [*pt, 1]
+        if z > 0 and -z < x < 106 * z and -z < y < 69 * z:
+            return np.array([x / z, y / z])
+        return None
+
+    def supported(i, key, direction):
+        support = 0
+        for dt in range(round(0.32 * fps) + 1):
+            j = i + direction * dt
+            if (
+                not 0 <= j < len(frames)
+                or not frames[j]["eligible"]
+                or frames[j].get("cut")
+            ):
+                break
+            if records[j]["state"] != "controlled":
+                continue
+            if records[j]["possessing_player_id"] != key:
+                break
+            if hits[j] and _supported_peak(frames[j]):
+                support += 1
+        return support >= max(3, round(0.08 * fps))
+
+    if not supported(start, sender, -1) or not supported(end, receiver, 1):
+        return False
+    times = []
+    positions = []
+    feet = []
+    common = 0
+    for j in range(start, end + 1):
+        if not frames[j]["eligible"] or frames[j].get("cut"):
+            return False
+        if not hits[j]:
+            continue
+        pt = project(j, hits[j]["center"])
+        if pt is None:
+            continue
+        pair = {
+            columns.get((p["id"], side(p))): p["foot"] for p in frames[j]["players"]
+        }
+        if sender in pair and receiver in pair:
+            a, b = project(j, pair[sender]), project(j, pair[receiver])
+            if a is not None and b is not None and dist(a, b) > 4:
+                common += 1
+        if j in (start, end):
+            key = sender if j == start else receiver
+            foot = project(j, pair[key]) if key in pair else None
+            if foot is None or dist(pt, foot) > 2.6:
+                return False
+            other = receiver if j == start else sender
+            if other in pair:
+                away = project(j, pair[other])
+                if away is None or dist(pt, away) < 4:
+                    return False
+            feet.append(foot)
+        times.append(j)
+        positions.append(pt)
+    if (
+        len(feet) != 2
+        or common < 3
+        or len(times) < max(7, 0.32 * (end - start + 1))
+        or max(np.diff(times)) > 0.55 * fps
+        or dist(*feet) < 4.8
+    ):
+        return False
+    displacement = positions[-1] - positions[0]
+    length = np.linalg.norm(displacement)
+    if length < 3.5 or not 4.2 < length * fps / (end - start) < 30:
+        return False
+    relative = np.asarray(positions) - positions[0]
+    progress = relative @ displacement / length**2
+    elapsed = (np.asarray(times) - start) / (end - start)
+    lateral = np.linalg.norm(relative - progress[:, None] * displacement, axis=1)
+    # Reject jumps in the camera fit, rebounds and two stationary clusters.
+    return bool(
+        np.max(lateral) < min(2, 0.23 * length)
+        and np.quantile(abs(progress - elapsed), 0.90) < 0.19
+        and np.max(abs(np.diff(progress)) * length / np.diff(times)) < 0.48 + 34 / fps
+        and min(np.diff(progress)) > -0.12
+        and np.sum((progress > 0.14) & (progress < 0.86)) >= 3
+        and np.sum((progress > 0.08) & (progress < 0.5)) >= 1
+        and np.sum((progress > 0.5) & (progress < 0.92)) >= 1
+    )
 
 
 def refine(frames, possession, columns, sides, fps, metric):
@@ -577,10 +722,35 @@ def refine(frames, possession, columns, sides, fps, metric):
                         break
                     if near[j].distance < near[end].distance:
                         end = j
+            # The screen-space control radius extends well past the foot
+            # for passes along the viewing direction. Look back to the
+            # closest measured release within the same uninterrupted hold.
+            ground = False
+            if sides[sender] == sides[receiver] and end - start >= 0.18 * fps:
+                release = start
+                for j in range(start - 1, max(-1, start - round(0.15 * fps) - 1), -1):
+                    if (
+                        (events and j < events[-1]["end_frame"])
+                        or breaks[j]
+                        or breaks[j + 1]
+                        or records[j]["state"] != "controlled"
+                        or records[j]["possessing_player_id"] != sender
+                        or not near[j]
+                        or near[j].key != sender
+                    ):
+                        break
+                    if not near[release] or near[j].distance < near[release].distance:
+                        release = j
+                ground = _ground_transfer(
+                    frames, hits, columns, records, release, end, sender, receiver, fps
+                )
+                if ground:
+                    start = release
             if (
                 end - start >= 3
                 and (
-                    any(a["ball"] for a in frames[start : end + 1])
+                    ground
+                    or any(a["ball"] for a in frames[start : end + 1])
                     or (
                         sides[sender] == sides[receiver]
                         and sum(_supported_peak(a) for a in frames[start : end + 1])
@@ -588,7 +758,8 @@ def refine(frames, possession, columns, sides, fps, metric):
                     )
                 )
                 and (
-                    _travel(points, start, end, (height + h) / 2, fps, metric)
+                    ground
+                    or _travel(points, start, end, (height + h) / 2, fps, metric)
                     or (
                         sides[sender] == sides[receiver]
                         and (
@@ -599,8 +770,18 @@ def refine(frames, possession, columns, sides, fps, metric):
                         )
                     )
                 )
-                and separates(sender, end, height)
-                and separates(receiver, start, h)
+                and (
+                    ground
+                    or (
+                        separates(sender, end, height) and separates(receiver, start, h)
+                    )
+                )
+                and (
+                    ground
+                    or end - start > 1.1 * fps
+                    or _release_supported(near, breaks, start, sender, fps)
+                )
+                and not _disrupted_flight(near, points, start, end, sides, sender, fps)
                 and _distinct_transfer(
                     frames,
                     columns,
@@ -641,6 +822,7 @@ def refine(frames, possession, columns, sides, fps, metric):
                         else "intercepted",
                         "reception": "touch" if touch else "control",
                         "observed_frames": int(measured.sum()),
+                        **({"ground_evidence": True} if ground else {}),
                         "max_gap": int(np.diff(np.flatnonzero(measured)).max() - 1),
                     }
                 )
@@ -671,6 +853,7 @@ def refine(frames, possession, columns, sides, fps, metric):
             "outcome",
             "reception",
             "observed_frames",
+            "ground_evidence",
             "max_gap",
         ],
     )

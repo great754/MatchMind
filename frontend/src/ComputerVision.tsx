@@ -52,6 +52,9 @@ const frame = z.object({
   })).optional(),
   ball_recovery: candidate.extend({
     visual_component: z.boolean().optional(),
+    motion_search: z.boolean().optional(),
+    pixel_search: z.boolean().optional(),
+    flight_extension: z.boolean().optional(),
     scale: z.number(), both: z.boolean(), view: z.enum(['reverse','local','wide']).optional(),
   }).optional(),
   rescan: z.array(candidate).optional(),
@@ -94,6 +97,7 @@ const frame = z.object({
 });
 const summary = z.object({
   clean_fusion: z.boolean().optional(),
+  motion_search: z.number().optional(),
   repaired_frames: z.number().optional(),
   filtered_frames: z.array(z.number()),
   gameplay: z.number(),
@@ -128,6 +132,7 @@ const summary = z.object({
           receiver_id: z.number().nullable(),
           reception: z.enum(['control', 'touch']).optional(),
           observed_frames: z.number().optional(),
+          ground_evidence: z.boolean().optional(),
           goal_candidate: z.boolean().optional(),
           basis: z.enum(['visual','pitch']).optional(),
           max_gap: z.number().optional(),
@@ -436,6 +441,7 @@ function MetricsPanel({ clip, stats, seek }: { clip: Clip; stats: Metrics; seek:
           <dd>{stats.observed}</dd>
           <dt>{stats.clean_fusion ? 'Colour recoveries' : 'Recovered detections'}</dt>
           <dd>{stats.recovered ?? 0}</dd>
+          {!!stats.motion_search && <><dt>Of those, motion-guided</dt><dd>{stats.motion_search}</dd></>}
           {!!stats.reacquired && <><dt>From long gaps</dt><dd>{stats.reacquired}</dd></>}
           {!!((stats.reverse_recoveries ?? 0) + (stats.local_recoveries ?? 0)) && <>
             <dt>From zoom / reverse scan</dt>
@@ -1145,6 +1151,7 @@ function Viewer({ clip, stats, frames: base, match }: { clip: Clip; stats: Metri
           <p className="t1-note t1-flight-evidence">
             Ball seen in {transfer.observed_frames} of {transfer.end - transfer.start + 1} frames ·{' '}
             {transfer.reception === 'touch' ? 'One-touch reception' : 'Receiver gained control'}
+            {transfer.ground_evidence && ' · Ball travel checked on the pitch map'}
             {!!transfer.max_gap && ' · Longest gap ' + (transfer.max_gap / clip.fps).toFixed(2) + 's'}
           </p>
         )}
@@ -1165,7 +1172,10 @@ function Viewer({ clip, stats, frames: base, match }: { clip: Clip; stats: Metri
         {f.ball_recovery && f.contact_ball === undefined && (
           <p className="t1-inference-note">
             Recovered from the{' '}
-            {f.ball_recovery.visual_component ? 'ball colour and motion path' :
+            {f.ball_recovery.pixel_search ? 'a native-resolution search between sightings' :
+              f.ball_recovery.flight_extension ? 'a colour match along the flight path' :
+              f.ball_recovery.motion_search ? 'a colour match between two sightings' :
+              f.ball_recovery.visual_component ? 'ball colour and motion path' :
               f.ball_recovery.view === 'wide' ? '1920 × 1080 search' :
               f.ball_recovery.view === 'local' ? 'zoomed search' :
               f.ball_recovery.view === 'reverse' ? 'reverse scan' :

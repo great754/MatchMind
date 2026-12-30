@@ -44,7 +44,7 @@ def predictions():
 
 
 def process(job):
-    out, pages, page, sha, visual = job
+    out, pages, page, sha, visual, pixels = job
     start, end = pages[page]
     rows = []
     goals = []
@@ -85,7 +85,41 @@ def process(job):
         before[j] != tuple(p["id"] for p in rows[j]["players"])
         for j in range(start - offset, end - offset)
     )
-    color = clean_ball(rows, clip, raw, colors)
+    if pixels:
+        import cv2
+
+        cv2.setNumThreads(1)
+        video = cv2.VideoCapture(str(ROOT / "source.mp4"))
+        cursor = None
+
+        def read_frame(i):
+            nonlocal cursor
+            j = i + offset
+            if cursor is None or j - cursor > 180:
+                if (
+                    not video.set(cv2.CAP_PROP_POS_FRAMES, j)
+                    or round(video.get(cv2.CAP_PROP_POS_FRAMES)) != j
+                ):
+                    raise ValueError("Source seek failed")
+                cursor = j
+            while cursor < j:
+                if not video.grab():
+                    raise ValueError("Truncated source")
+                cursor += 1
+            if cursor != j:
+                raise ValueError("Non-monotonic crop request")
+            ok, image = video.read()
+            if not ok or image.shape[:2] != (clip["height"], clip["width"]):
+                raise ValueError("Invalid source frame")
+            cursor += 1
+            return image
+
+        try:
+            color = clean_ball(rows, clip, raw, colors, read_frame)
+        finally:
+            video.release()
+    else:
+        color = clean_ball(rows, clip, raw, colors)
     clip["color_support"] = color
     result = {"frames": rows, "summary": {}}
     apply_possession(result, clip, visual=goals if visual else None)
@@ -151,6 +185,12 @@ def aggregate(out, index, ready, results, visual):
             if r["control"]["state"] == "in_flight":
                 actions["flight_frames"] += 1
             counts["contact_frames"] += int(bool(contact_hit(r)))
+            counts["motion_search"] += int(
+                r.get("ball_recovery", {}).get("motion_search", False)
+            )
+            counts["pixel_search"] += int(
+                r.get("ball_recovery", {}).get("pixel_search", False)
+            )
             if r["ball"]:
                 counts["observed"] += 1
             elif r.get("ball_recovery"):
@@ -221,6 +261,8 @@ def aggregate(out, index, ready, results, visual):
                 "local_recoveries",
                 "kalman_observed",
                 "contact_frames",
+                "motion_search",
+                "pixel_search",
                 "color_pages",
             )
         }
@@ -270,6 +312,11 @@ def main():
         help="Skip shots and write an offline comparison only",
     )
     parser.add_argument("--workers", type=int, default=3)
+    parser.add_argument(
+        "--skip-pixels",
+        action="store_true",
+        help="Compare without native-resolution gap searches",
+    )
     parser.add_argument("--name", default="fusion")
     args = parser.parse_args()
     if not args.name.isidentifier():
@@ -290,7 +337,14 @@ def main():
         out = Path(tmp) / "run"
         out.mkdir()
         jobs = [
-            (out, pages, i, ready["source_sha256"], not args.diagnostic)
+            (
+                out,
+                pages,
+                i,
+                ready["source_sha256"],
+                not args.diagnostic,
+                not args.skip_pixels,
+            )
             for i in range(len(pages))
         ]
         results = []

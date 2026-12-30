@@ -1,5 +1,38 @@
 # T1 · Computer Vision tracking, teams and possession
 
+## Motion-guided recovery and pass review
+
+[Open the passage at 7:59](http://127.0.0.1:5173/computer-vision?clip=tottenham_arsenal_long&t=479). Open **Completed passes** to follow the transfer between red shirts at frames 23,961–24,001. The pitch projection helps distinguish a pass away from the camera from short movement on screen. The tracker found contact evidence on 18 of 41 frames. The middle of this pass is still uncertain.
+
+| Tottenham–Arsenal, same 86,722 gameplay frames | Earlier clean run | Current replay |
+| --- | ---: | ---: |
+| M32 detections selected by T1 | 39,815 | 39,815 |
+| Optical recoveries | 14,579 | 19,368 |
+| Ball coverage excluding estimates | 62.72% | 68.24% |
+| Coverage including estimates | 76.15% | 77.21% |
+| Frames with usable contact evidence | 54,128 | 58,701 |
+| Player control | 373.22 s | 432.56 s |
+| Estimated completions | 129 | 142 |
+| Team A / B | 69 / 60 | 68 / 74 |
+| Estimated interceptions | 1 | 2 |
+
+The 4,789 added recoveries include 3,148 from searching native pixels between sightings. The search checks a compact bright centre against its surroundings and measures agreement with neighbouring positions after camera motion compensation. The other recoveries use existing colour components. Only windows with independent detector agreement on ball colour enable these searches. Predicted points alone cannot establish a pass. The detector weights are unchanged.
+
+For passes into depth, T1 checks separate players, sustained control before and after, motion in pitch coordinates and intermediate evidence along the flight. It withholds completions on ambiguous ID changes and on abrupt changes of velocity near an opposing player. An intermediate run counted 147 completions. Reviewing source frames identified a challenge around 56,530 and a possible fragmented dribble near 109,839. The current run excludes both. There are three completions crossing page boundaries. Eight shot candidates remain. These counts can include replays.
+
+**Limits of verification.** Masking 2,515 selected detector fixes across 223 continuous windows recovered 2,361 positions, 2,323 within five pixels of the held-out centres. Median disagreement among recoveries was 1.42 pixels. This checks consistency on easy, already-visible runs. No independently labelled long-match precision or recall is available. Replaying the transfer logic on 23 frozen short exports changed the total from 55 to 56, retaining nine each for Southampton and Team Goal. Only two of seven reviewed completions matched both endpoints within 0.25 s in either run. The short exports remain unchanged in the viewer. Further evaluation needs consecutive human-reviewed contacts, passes and non-passes on other matches.
+
+**Checks.** 119 Python tests and 15 Chrome tests passed, as did the frontend build. All 24 CV recordings reported ready and the clean video returned HTTP 206. Use the commands below with the existing source and caches. The comparison directory must be new. Only `fusion` is served.
+
+```sh
+python -m scripts.t1_rebuild_match --name motion_comparison
+python -m scripts.check_t1_gaps
+python -m scripts.check_t1_fusion
+python -m unittest tests/test*t1*.py tests/test_unified_match.py tests/test_output_archive.py
+```
+
+The earlier clean-source numbers below describe the prior export.
+
 ## Clean-source transfer analysis · 29 December 2026
 
 [Watch the passage at 8 minutes](http://127.0.0.1:5173/computer-vision?clip=tottenham_arsenal_long&t=480). Choose **Completed passes**, then either team. Select a time to inspect the release and reception. Ask uses the same events and player sightings. Unknown attempts prevent a reliable completion percentage.
